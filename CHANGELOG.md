@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.9.0] - 2026-12-21
+### Added
+- **`ai-smart-rename` (`v1.3.0`):**
+  - Added a dedicated, toggleable right-side **AI Smart Rename Panel** (`Mod+Alt+Shift+R` or `AI Smart Rename: Toggle Rename Panel`) listing every folder, tab group, pinned site, and open tab in the current window with one-click **✦ Rename** buttons, **Clean Folders** / **Clean Pinned**, **EN / Orig** language toggle, and **Undo** — enabling one-click renaming of inactive folders and tabs without sidebar clutter.
+
 ## [v1.8.0] - 2026-12-21
 ### Fixed & Improved
 - **`live-sports-scores` (`v1.3.0`):**

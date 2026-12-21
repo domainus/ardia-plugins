@@ -6,7 +6,7 @@ import {
 } from "ardia/tabs";
 import { call } from "ardia/browser";
 import { fetch } from "ardia/net";
-import { notify } from "ardia/chrome";
+import { notify, registerDock, unregister } from "ardia/chrome";
 import { get, set } from "ardia/storage";
 import {
   DEFAULT_LLM_MODEL,
@@ -34,6 +34,17 @@ const HISTORY_KEY = "renameHistory";
 const MAX_HISTORY = 30;
 const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 const LLM_CONCURRENCY = 2;
+
+export type PanelSnapshot = {
+  folders: FolderTarget[];
+  pinnedTabs: SiteTab[];
+  openTabs: SiteTab[];
+  languageMode: LanguageMode;
+  busyId: string | null;
+  batchBusy: boolean;
+  lastMessage: string | null;
+  canUndo: boolean;
+};
 
 type RenameUndoEntry = {
   kind: "tab" | "group" | "tileFolder";
@@ -76,8 +87,45 @@ type RawTileFolder = {
 
 type CachedSnippet = { url: string; title: string; snippet: string; at: number };
 const snippetCache = new Map<string, CachedSnippet>();
+const panelListeners = new Set<() => void>();
+
 let busy = false;
 let tabEventsWired = false;
+let dockHandle: unknown = null;
+let panelState: PanelSnapshot = {
+  folders: [],
+  pinnedTabs: [],
+  openTabs: [],
+  languageMode: "original",
+  busyId: null,
+  batchBusy: false,
+  lastMessage: null,
+  canUndo: false,
+};
+
+function emitPanel(): void {
+  for (const fn of panelListeners) {
+    try {
+      fn();
+    } catch {}
+  }
+}
+
+function patchPanel(patch: Partial<PanelSnapshot>): void {
+  panelState = { ...panelState, ...patch };
+  emitPanel();
+}
+
+export function getPanelSnapshot(): PanelSnapshot {
+  return panelState;
+}
+
+export function subscribePanel(fn: () => void): () => void {
+  panelListeners.add(fn);
+  return () => {
+    panelListeners.delete(fn);
+  };
+}
 
 export function ensureTabEvents(): void {
   if (tabEventsWired) return;
@@ -131,10 +179,14 @@ async function loadLlmConfig(): Promise<LlmConfig> {
   };
 }
 
+async function readHistory(): Promise<UndoBatch[]> {
+  const raw = await get(HISTORY_KEY);
+  return Array.isArray(raw) ? (raw as UndoBatch[]) : [];
+}
+
 async function pushUndoBatch(items: RenameUndoEntry[]): Promise<void> {
   if (items.length === 0) return;
-  const raw = await get(HISTORY_KEY);
-  const history = Array.isArray(raw) ? (raw as UndoBatch[]) : [];
+  const history = await readHistory();
   history.push({ at: Date.now(), items });
   await set(HISTORY_KEY, history.slice(-MAX_HISTORY));
 }
@@ -308,6 +360,60 @@ function toFolderTargets(
   ];
 }
 
+export async function refreshPanelData(lastMessage?: string | null): Promise<void> {
+  const current = activeTab() as unknown as SiteTab | null;
+  const allTabs = listTabs() as unknown as SiteTab[];
+  const [groups, tileFolders, languageMode, history] = await Promise.all([
+    fetchTabGroups(),
+    fetchTileFolders(),
+    getLanguageMode(),
+    readHistory(),
+  ]);
+
+  const winId = current?.windowId;
+  const winTabs = allTabs.filter((t) => !t.private && (!winId || t.windowId === winId));
+  const folders = toFolderTargets(groups, tileFolders, allTabs, winId);
+  const pinnedTabs = winTabs.filter((t) => Boolean(t.pinned));
+  const openTabs = winTabs.filter((t) => !t.pinned);
+
+  patchPanel({
+    folders,
+    pinnedTabs,
+    openTabs,
+    languageMode,
+    canUndo: history.length > 0,
+    ...(lastMessage !== undefined ? { lastMessage } : {}),
+  });
+}
+
+export async function openPanel(): Promise<void> {
+  await refreshPanelData();
+  if (dockHandle !== null) return;
+  dockHandle = await registerDock({
+    id: "ai-smart-rename",
+    title: "AI Rename",
+    edge: "right",
+    view: "src/panel.tsx",
+  });
+}
+
+export async function closePanel(): Promise<void> {
+  if (dockHandle === null) return;
+  const handle = dockHandle;
+  dockHandle = null;
+  try {
+    await unregister(handle);
+  } catch {}
+}
+
+export async function togglePanel(): Promise<void> {
+  if (dockHandle !== null) {
+    await closePanel();
+  } else {
+    await openPanel();
+  }
+}
+
 async function resolveSiteName(
   tab: SiteTab,
   cfg: LlmConfig,
@@ -350,29 +456,43 @@ function findTabTarget(targetTabId?: string | null): SiteTab | null {
   return activeTab() as unknown as SiteTab | null;
 }
 
-export async function renameTabById(targetTabId?: string | null): Promise<void> {
+async function reportOutcome(title: string, message: string, quiet: boolean): Promise<void> {
+  if (dockHandle !== null) {
+    await refreshPanelData(message);
+  }
+  if (!quiet) {
+    await notify(title, message);
+  }
+}
+
+export async function renameTabById(targetTabId?: string | null, quiet = false): Promise<void> {
   const tab = findTabTarget(targetTabId);
   if (!tab || !tab.id) {
-    await notify("AI Smart Rename", "No tab found to rename.");
+    await reportOutcome("AI Smart Rename", "No tab found to rename.", quiet);
     return;
   }
 
-  const cfg = await loadLlmConfig();
-  const { name, usedAi } = await resolveSiteName(tab, cfg);
-  if (!name || name === tab.title) {
-    await notify("AI Smart Rename", "Tab title already looks clean.");
-    return;
-  }
+  patchPanel({ busyId: tab.id });
+  try {
+    const cfg = await loadLlmConfig();
+    const { name, usedAi } = await resolveSiteName(tab, cfg);
+    if (!name || name === tab.title) {
+      await reportOutcome("AI Smart Rename", "Tab title already looks clean.", quiet);
+      return;
+    }
 
-  const ok = await applyTabRename(tab.id, name);
-  if (!ok) {
-    await notify("AI Smart Rename", "Could not rename that tab.");
-    return;
-  }
+    const ok = await applyTabRename(tab.id, name);
+    if (!ok) {
+      await reportOutcome("AI Smart Rename", "Could not rename that tab.", quiet);
+      return;
+    }
 
-  await pushUndoBatch([{ kind: "tab", id: tab.id, from: tab.title || "", to: name }]);
-  const tag = usedAi ? " (AI)" : "";
-  await notify(`AI Smart Rename${tag}`, `${tab.title || "Tab"} → ${name}`);
+    await pushUndoBatch([{ kind: "tab", id: tab.id, from: tab.title || "", to: name }]);
+    const tag = usedAi ? " (AI)" : "";
+    await reportOutcome(`AI Smart Rename${tag}`, `${tab.title || "Tab"} → ${name}`, quiet);
+  } finally {
+    patchPanel({ busyId: null });
+  }
 }
 
 function matchFolderTarget(
@@ -390,7 +510,10 @@ function matchFolderTarget(
   );
 }
 
-export async function renameFolderById(targetFolderId?: string | null): Promise<void> {
+export async function renameFolderById(
+  targetFolderId?: string | null,
+  quiet = false,
+): Promise<void> {
   const current = activeTab() as unknown as SiteTab | null;
   const [groups, tileFolders, cfg] = await Promise.all([
     fetchTabGroups(),
@@ -403,28 +526,37 @@ export async function renameFolderById(targetFolderId?: string | null): Promise<
   const target = matchFolderTarget(folders, targetFolderId, current);
 
   if (!target) {
-    await notify("AI Smart Rename", "No folder or tab group found to rename.");
+    await reportOutcome("AI Smart Rename", "No folder or tab group found to rename.", quiet);
     return;
   }
 
-  const { name, usedAi } = await resolveFolderName(target, cfg);
-  if (!name || name === target.name) {
-    await notify("AI Smart Rename", "Folder name already looks clean.");
-    return;
-  }
+  patchPanel({ busyId: target.id });
+  try {
+    const { name, usedAi } = await resolveFolderName(target, cfg);
+    if (!name || name === target.name) {
+      await reportOutcome("AI Smart Rename", "Folder name already looks clean.", quiet);
+      return;
+    }
 
-  const ok =
-    target.kind === "group"
-      ? await applyGroupRename(target.id, name)
-      : await applyTileFolderRename(target.id, name);
-  if (!ok) {
-    await notify("AI Smart Rename", "Could not rename this folder.");
-    return;
-  }
+    const ok =
+      target.kind === "group"
+        ? await applyGroupRename(target.id, name)
+        : await applyTileFolderRename(target.id, name);
+    if (!ok) {
+      await reportOutcome("AI Smart Rename", "Could not rename this folder.", quiet);
+      return;
+    }
 
-  await pushUndoBatch([{ kind: target.kind, id: target.id, from: target.name, to: name }]);
-  const tag = usedAi ? " (AI)" : "";
-  await notify(`AI Smart Rename${tag}`, `${target.name || "Untitled Folder"} → ${name}`);
+    await pushUndoBatch([{ kind: target.kind, id: target.id, from: target.name, to: name }]);
+    const tag = usedAi ? " (AI)" : "";
+    await reportOutcome(
+      `AI Smart Rename${tag}`,
+      `${target.name || "Untitled Folder"} → ${name}`,
+      quiet,
+    );
+  } finally {
+    patchPanel({ busyId: null });
+  }
 }
 
 async function mapBatched<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -436,30 +568,9 @@ async function mapBatched<T, R>(items: T[], fn: (item: T) => Promise<R>): Promis
   return results;
 }
 
-export async function cleanAllFolders(): Promise<void> {
-  const current = activeTab() as unknown as SiteTab | null;
-  const allTabs = listTabs() as unknown as SiteTab[];
-  const [groups, tileFolders, cfg] = await Promise.all([
-    fetchTabGroups(),
-    fetchTileFolders(),
-    loadLlmConfig(),
-  ]);
-
-  const folders = toFolderTargets(groups, tileFolders, allTabs, current?.windowId).filter(
-    (f) =>
-      isGenericFolderName(f.name) ||
-      (cfg.languageMode === "english" && hasNonAscii(f.name)),
-  );
-  if (folders.length === 0) {
-    await notify("AI Smart Rename", "All folders and groups already have clean names.");
-    return;
-  }
-
-  const resolved = await mapBatched(folders, async (folder) => ({
-    folder,
-    ...(await resolveFolderName(folder, cfg)),
-  }));
-
+async function applyFolderRenames(
+  resolved: Array<{ folder: FolderTarget; name: string | null; usedAi: boolean }>,
+): Promise<{ undoItems: RenameUndoEntry[]; aiCount: number }> {
   const undoItems: RenameUndoEntry[] = [];
   let aiCount = 0;
   for (const { folder, name, usedAi } of resolved) {
@@ -472,63 +583,97 @@ export async function cleanAllFolders(): Promise<void> {
     undoItems.push({ kind: folder.kind, id: folder.id, from: folder.name, to: name });
     if (usedAi) aiCount++;
   }
-
-  await pushUndoBatch(undoItems);
-  const tag = aiCount > 0 ? " (AI)" : "";
-  await notify(
-    `AI Smart Rename${tag}`,
-    undoItems.length > 0
-      ? `Renamed ${undoItems.length} folder${undoItems.length === 1 ? "" : "s"}: ${undoItems.map((u) => u.to).join(", ")}`
-      : "No folder names needed changes.",
-  );
+  return { undoItems, aiCount };
 }
 
-export async function cleanAllPinnedSites(): Promise<void> {
-  const current = activeTab() as unknown as SiteTab | null;
-  const allTabs = listTabs() as unknown as SiteTab[];
-  const cfg = await loadLlmConfig();
+export async function cleanAllFolders(quiet = false): Promise<void> {
+  patchPanel({ batchBusy: true });
+  try {
+    const current = activeTab() as unknown as SiteTab | null;
+    const allTabs = listTabs() as unknown as SiteTab[];
+    const [groups, tileFolders, cfg] = await Promise.all([
+      fetchTabGroups(),
+      fetchTileFolders(),
+      loadLlmConfig(),
+    ]);
 
-  const targets = allTabs.filter(
-    (t) =>
-      t.pinned &&
-      !t.private &&
-      (!current?.windowId || t.windowId === current.windowId) &&
-      (isMessySiteTitle(t.title) || (cfg.languageMode === "english" && hasNonAscii(t.title))),
-  );
-  if (targets.length === 0) {
-    await notify("AI Smart Rename", "All pinned sites already have clean names.");
-    return;
+    const folders = toFolderTargets(groups, tileFolders, allTabs, current?.windowId).filter(
+      (f) =>
+        isGenericFolderName(f.name) ||
+        (cfg.languageMode === "english" && hasNonAscii(f.name)),
+    );
+    if (folders.length === 0) {
+      await reportOutcome("AI Smart Rename", "All folders already have clean names.", quiet);
+      return;
+    }
+
+    const resolved = await mapBatched(folders, async (folder) => ({
+      folder,
+      ...(await resolveFolderName(folder, cfg)),
+    }));
+    const { undoItems, aiCount } = await applyFolderRenames(resolved);
+
+    await pushUndoBatch(undoItems);
+    const tag = aiCount > 0 ? " (AI)" : "";
+    const msg =
+      undoItems.length > 0
+        ? `Renamed ${undoItems.length} folder${undoItems.length === 1 ? "" : "s"}: ${undoItems.map((u) => u.to).join(", ")}`
+        : "No folder names needed changes.";
+    await reportOutcome(`AI Smart Rename${tag}`, msg, quiet);
+  } finally {
+    patchPanel({ batchBusy: false });
   }
-
-  const resolved = await mapBatched(targets.slice(0, 12), async (tab) => ({
-    tab,
-    ...(await resolveSiteName(tab, cfg)),
-  }));
-
-  const undoItems: RenameUndoEntry[] = [];
-  let aiCount = 0;
-  for (const { tab, name, usedAi } of resolved) {
-    if (!name || name === tab.title) continue;
-    if (!(await applyTabRename(tab.id, name))) continue;
-    undoItems.push({ kind: "tab", id: tab.id, from: tab.title || "", to: name });
-    if (usedAi) aiCount++;
-  }
-
-  await pushUndoBatch(undoItems);
-  const tag = aiCount > 0 ? " (AI)" : "";
-  await notify(
-    `AI Smart Rename${tag}`,
-    undoItems.length > 0
-      ? `Renamed ${undoItems.length} pinned site${undoItems.length === 1 ? "" : "s"}.`
-      : "No pinned site names needed changes.",
-  );
 }
 
-export async function undoLastRename(): Promise<void> {
-  const raw = await get(HISTORY_KEY);
-  const history = Array.isArray(raw) ? (raw as UndoBatch[]) : [];
+export async function cleanAllPinnedSites(quiet = false): Promise<void> {
+  patchPanel({ batchBusy: true });
+  try {
+    const current = activeTab() as unknown as SiteTab | null;
+    const allTabs = listTabs() as unknown as SiteTab[];
+    const cfg = await loadLlmConfig();
+
+    const targets = allTabs.filter(
+      (t) =>
+        t.pinned &&
+        !t.private &&
+        (!current?.windowId || t.windowId === current.windowId) &&
+        (isMessySiteTitle(t.title) || (cfg.languageMode === "english" && hasNonAscii(t.title))),
+    );
+    if (targets.length === 0) {
+      await reportOutcome("AI Smart Rename", "All pinned sites already have clean names.", quiet);
+      return;
+    }
+
+    const resolved = await mapBatched(targets.slice(0, 12), async (tab) => ({
+      tab,
+      ...(await resolveSiteName(tab, cfg)),
+    }));
+
+    const undoItems: RenameUndoEntry[] = [];
+    let aiCount = 0;
+    for (const { tab, name, usedAi } of resolved) {
+      if (!name || name === tab.title) continue;
+      if (!(await applyTabRename(tab.id, name))) continue;
+      undoItems.push({ kind: "tab", id: tab.id, from: tab.title || "", to: name });
+      if (usedAi) aiCount++;
+    }
+
+    await pushUndoBatch(undoItems);
+    const tag = aiCount > 0 ? " (AI)" : "";
+    const msg =
+      undoItems.length > 0
+        ? `Renamed ${undoItems.length} pinned site${undoItems.length === 1 ? "" : "s"}.`
+        : "No pinned site names needed changes.";
+    await reportOutcome(`AI Smart Rename${tag}`, msg, quiet);
+  } finally {
+    patchPanel({ batchBusy: false });
+  }
+}
+
+export async function undoLastRename(quiet = false): Promise<void> {
+  const history = await readHistory();
   if (history.length === 0) {
-    await notify("AI Smart Rename", "Nothing to undo.");
+    await reportOutcome("AI Smart Rename", "Nothing to undo.", quiet);
     return;
   }
 
@@ -545,12 +690,11 @@ export async function undoLastRename(): Promise<void> {
   }
 
   await set(HISTORY_KEY, history);
-  await notify(
-    "AI Smart Rename",
+  const msg =
     restored > 0
       ? `Restored ${restored} previous name${restored === 1 ? "" : "s"}.`
-      : "Could not restore previous name(s) (item may have closed).",
-  );
+      : "Could not restore previous name(s) (item may have closed).";
+  await reportOutcome("AI Smart Rename", msg, quiet);
 }
 
 export async function toggleSetting(key: string, onMsg: string, offMsg: string): Promise<void> {
@@ -559,15 +703,14 @@ export async function toggleSetting(key: string, onMsg: string, offMsg: string):
   await notify("AI Smart Rename", next ? onMsg : offMsg);
 }
 
-export async function toggleLanguage(): Promise<void> {
+export async function toggleLanguage(quiet = false): Promise<void> {
   const next: LanguageMode = (await getLanguageMode()) === "english" ? "original" : "english";
   await set(LANGUAGE_MODE_KEY, next);
-  await notify(
-    "AI Smart Rename",
+  const msg =
     next === "english"
       ? "Language mode: Translate names to English."
-      : "Language mode: Keep original language.",
-  );
+      : "Language mode: Keep original language.";
+  await reportOutcome("AI Smart Rename", msg, quiet);
 }
 
 export async function runExclusive(fn: () => Promise<void>): Promise<void> {

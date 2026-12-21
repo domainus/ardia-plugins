@@ -10,6 +10,7 @@ import {
   renameTabById,
   runExclusive,
   toggleLanguage,
+  togglePanel,
   toggleSetting,
   undoLastRename,
 } from "./controller";
@@ -17,11 +18,12 @@ import {
 ensureTabEvents();
 
 const COMMAND_HANDLERS: Record<string, () => Promise<void>> = {
+  "ai-smart-rename.panel": togglePanel,
   "ai-smart-rename.tab": () => runExclusive(() => renameTabById()),
   "ai-smart-rename.folder": () => runExclusive(() => renameFolderById()),
-  "ai-smart-rename.clean-folders": () => runExclusive(cleanAllFolders),
-  "ai-smart-rename.clean-pinned": () => runExclusive(cleanAllPinnedSites),
-  "ai-smart-rename.undo": () => runExclusive(undoLastRename),
+  "ai-smart-rename.clean-folders": () => runExclusive(() => cleanAllFolders()),
+  "ai-smart-rename.clean-pinned": () => runExclusive(() => cleanAllPinnedSites()),
+  "ai-smart-rename.undo": () => runExclusive(() => undoLastRename()),
   "ai-smart-rename.toggle-llm": () =>
     toggleSetting(
       LLM_ENABLED_KEY,
@@ -34,7 +36,7 @@ const COMMAND_HANDLERS: Record<string, () => Promise<void>> = {
       "Page content context enabled.",
       "Page content context disabled (title & URL only).",
     ),
-  "ai-smart-rename.toggle-language": toggleLanguage,
+  "ai-smart-rename.toggle-language": () => toggleLanguage(),
 };
 
 function handleCommand(id: string): void {
