@@ -2,8 +2,8 @@
   "manifest": 3,
   "id": "ai-smart-rename",
   "name": "AI Smart Rename",
-  "version": "2.0.0",
-  "description": "Native-styled AI rename panel & shortcuts powered by local Qwen3.5-2B + deep page content: expandable folder cards, one-click Rename All Tabs with live progress, AI folder icon/color styling, search & Messy filter, per-item lock & inline reset, 0ms (N) badge stripper, naming style presets, shared cross-plugin EN/Orig language sync, and 30-step undo.",
+  "version": "2.0.1",
+  "description": "Native AI Rename Panel & shortcuts powered by local Qwen3.5-2B: expandable folders, batch tab rename with live progress, AI folder styling, search, locks, reset, badge stripper, and undo.",
   "main": "src/main.ts",
   "capabilities": {
     "tabs": true,

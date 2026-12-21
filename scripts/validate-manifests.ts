@@ -155,6 +155,11 @@ function validateIdentityFields(
   }
   if (typeof manifest.description !== "string" || manifest.description.trim().length < 10) {
     issues.push({ plugin: folderName, message: "description must be at least 10 characters" });
+  } else if (Buffer.byteLength(manifest.description, "utf8") > 300) {
+    issues.push({
+      plugin: folderName,
+      message: `description must be at most 300 UTF-8 bytes (got ${Buffer.byteLength(manifest.description, "utf8")})`,
+    });
   }
 }
 
