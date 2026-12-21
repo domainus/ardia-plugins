@@ -565,16 +565,47 @@ function EmptyOrErrorBanner(props: {
   );
 }
 
-function filterGamesForView(
-  games: readonly GameSummary[],
+function gameMatchesFilter(
+  game: GameSummary,
   selectedLeague: LeagueFilter,
   favoriteSet: ReadonlySet<string>,
-): GameSummary[] {
-  if (selectedLeague === "all") return [...games];
-  if (selectedLeague === "starred") {
-    return games.filter((g) => isFavoriteGame(g, favoriteSet));
+): boolean {
+  if (selectedLeague === "all") return true;
+  if (selectedLeague === "starred") return isFavoriteGame(game, favoriteSet);
+  return game.league === selectedLeague;
+}
+
+function partitionScoreboardGames(
+  activeList: readonly GameSummary[],
+  selectedLeague: LeagueFilter,
+  favoriteSet: ReadonlySet<string>,
+): {
+  liveGames: GameSummary[];
+  preGames: GameSummary[];
+  postGames: GameSummary[];
+  liveLeagues: Set<LeagueId>;
+  starredHasLive: boolean;
+  filteredCount: number;
+} {
+  const liveGames: GameSummary[] = [];
+  const preGames: GameSummary[] = [];
+  const postGames: GameSummary[] = [];
+  const liveLeagues = new Set<LeagueId>();
+  let starredHasLive = false;
+  let filteredCount = 0;
+
+  for (const game of activeList) {
+    if (game.phase === "live") {
+      liveLeagues.add(game.league);
+      if (!starredHasLive && isFavoriteGame(game, favoriteSet)) starredHasLive = true;
+    }
+    if (!gameMatchesFilter(game, selectedLeague, favoriteSet)) continue;
+    filteredCount += 1;
+    if (game.phase === "live") liveGames.push(game);
+    else if (game.phase === "pre") preGames.push(game);
+    else postGames.push(game);
   }
-  return games.filter((g) => g.league === selectedLeague);
+  return { liveGames, preGames, postGames, liveLeagues, starredHasLive, filteredCount };
 }
 
 export function ScoreboardPanel(props: ScoreboardBodyProps) {
@@ -583,23 +614,21 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
   const activeList = isToday ? snap.games : snap.slateGames;
   const activeLoading = isToday ? snap.loading : snap.slateLoading;
   const favoriteSet = buildFavoriteSet(snap.prefs.favoriteTeams);
-  const filtered = filterGamesForView(activeList, snap.selectedLeague, favoriteSet);
+  const {
+    liveGames,
+    preGames,
+    postGames,
+    liveLeagues,
+    starredHasLive,
+    filteredCount,
+  } = partitionScoreboardGames(activeList, snap.selectedLeague, favoriteSet);
 
-  const liveGames = filtered.filter((g) => g.phase === "live");
-  const preGames = filtered.filter((g) => g.phase === "pre");
-  const postGames = filtered.filter((g) => g.phase === "post");
-  const liveLeagues = new Set(
-    activeList.filter((g) => g.phase === "live").map((g) => g.league),
-  );
-  const starredHasLive = activeList.some(
-    (g) => g.phase === "live" && isFavoriteGame(g, favoriteSet),
-  );
   const showPin = isToday && snap.prefs.placement !== "icon-only";
   const pinnedSet = new Set([
     ...snap.prefs.pinnedGameIds,
     ...snap.liveCardGames.map((g) => g.id),
   ]);
-  const totalLive = snap.games.filter((g) => g.phase === "live").length;
+  const totalLive = snap.games.reduce((acc, g) => acc + (g.phase === "live" ? 1 : 0), 0);
   const emptyLabel =
     snap.selectedLeague === "starred"
       ? "No games for your starred teams on this slate."
@@ -664,12 +693,12 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
         <EmptyOrErrorBanner
           error={isToday ? snap.error : null}
           loading={activeLoading}
-          hasGames={filtered.length > 0}
+          hasGames={filteredCount > 0}
           emptyLabel={emptyLabel}
           onRefresh={props.onRefresh}
         />
 
-        {filtered.length > 0 ? (
+        {filteredCount > 0 ? (
           <div class="flex flex-col gap-3">
             <PhaseGroup
               title="LIVE NOW"

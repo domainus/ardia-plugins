@@ -13,10 +13,12 @@ import {
   computePollDelayMs,
   detectScoreIncreases,
   detectScoreNotifications,
+  fastStringFingerprint,
   filterTeams,
   formatEspnDateParam,
   formatLiveStatusText,
   formatVenueLabel,
+  freezeLeagueClocks,
   normalizeHexColor,
   parseEspnScoreboard,
   parseEspnScoreboardStrict,
@@ -24,6 +26,7 @@ import {
   reconcileLiveClocks,
   scoreboardUrl,
   selectActiveLiveCardGames,
+  selectDueLeagues,
   sortGames,
   teamsUrl,
   toCompactLogoUrl,
@@ -151,7 +154,7 @@ describe("live-sports-scores ESPN parser & helpers", () => {
       score: "104",
       record: "19-9",
       winner: false,
-      logo: "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/scoreboard/den.png&w=48&h=48",
+      logo: "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/scoreboard/den.png&w=32&h=32",
     });
     expect(live.home).toEqual({
       abbr: "LAL",
@@ -159,7 +162,7 @@ describe("live-sports-scores ESPN parser & helpers", () => {
       score: "108",
       record: "20-8",
       winner: false,
-      logo: "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/scoreboard/lal.png&w=48&h=48",
+      logo: "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/scoreboard/lal.png&w=32&h=32",
     });
     expect(toCompactLogoUrl("http://insecure.example/x.png")).toBeNull();
     expect(live.url).toBe("https://www.espn.com/nba/game/_/gameId/4017001");
@@ -786,5 +789,34 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     expect(epl[0].venue?.location).toBe("London, England");
     expect(epl[0].venue?.city).toBe("London");
     expect(formatVenueLabel(epl[0].venue)).toBe("Stamford Bridge · London, England");
+  });
+
+  test("fastStringFingerprint, selectDueLeagues, and freezeLeagueClocks avoid redundant work", () => {
+    const bodyA = '{"events":[{"id":"1","score":"14"}]}';
+    const bodyB = '{"events":[{"id":"1","score":"21"}]}';
+    expect(fastStringFingerprint(bodyA)).toBe(fastStringFingerprint(bodyA));
+    expect(fastStringFingerprint(bodyA)).not.toBe(fastStringFingerprint(bodyB));
+
+    const now = 1_000_000;
+    const due = selectDueLeagues(
+      ["nfl", "cfb", "nba", "epl"],
+      { nfl: now + 60_000, cfb: now - 1_000, epl: now + 300_000 },
+      now,
+    );
+    expect(due).toEqual(["cfb", "nba"]);
+    expect(selectDueLeagues(["nfl", "cfb"], { nfl: now + 60_000, cfb: now + 60_000 }, now, true)).toEqual([
+      "nfl",
+      "cfb",
+    ]);
+
+    const liveGames = parseEspnScoreboard("nba", SAMPLE_NBA_JSON, now);
+    expect(liveGames[0].clock?.running).toBe(true);
+    const frozen1 = freezeLeagueClocks(liveGames, now + 10_000);
+    expect(frozen1.changed).toBe(true);
+    expect(frozen1.games[0].clock?.running).toBe(false);
+    // Second freeze on already-stopped games is a zero-allocation no-op
+    const frozen2 = freezeLeagueClocks(frozen1.games, now + 20_000);
+    expect(frozen2.changed).toBe(false);
+    expect(frozen2.games).toBe(frozen1.games);
   });
 });

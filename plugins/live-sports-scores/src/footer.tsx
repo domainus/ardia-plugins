@@ -16,7 +16,7 @@ import {
 
 function handleCommandId(id: string): void {
   if (id === "live-sports-scores.toggle") togglePopover();
-  else if (id === "live-sports-scores.refresh") void refreshScores();
+  else if (id === "live-sports-scores.refresh") void refreshScores(true);
   else if (id === "live-sports-scores.setup") openOnboarding();
   else if (id === "live-sports-scores.next") triggerCardStepCommand(1);
   else if (id === "live-sports-scores.prev") triggerCardStepCommand(-1);

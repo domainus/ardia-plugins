@@ -28,6 +28,38 @@ const COUNTDOWN_LEAGUES = new Set<LeagueId>(["nfl", "cfb", "nba", "cbb", "nhl"])
 const STOPPED_STATUS_RE = /\b(halftime|half|end of|final|delayed|postponed|suspended|intermission|overtime break)\b/i;
 
 const SPECIAL_PREGAME_RE = /\b(tbd|postponed|ppd|canceled|cancelled|suspended|delayed|rain)\b/i;
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const SOCCER_MIN_RE = /\b(\d{1,3})'(?!\+)/;
+const CLOCK_MMSS_RE = /\b(\d{1,2}):(\d{2})\b/;
+const CLOCK_SUBMIN_RE = /\b(\d{1,2})\.\d+\b/;
+const STRIP_CLOCK_RE = /\b\d{1,2}:\d{2}(?:\.\d+)?\b/g;
+const STRIP_SUBMIN_RE = /\b\d{1,2}\.\d+\b/g;
+const STRIP_EDGE_RE = /^[\s·-]+|[\s·-]+$/g;
+const MULTI_SPACE_RE = /\s+/g;
+const TEAM_HAYSTACK_CACHE = new WeakMap<TeamOption, string>();
+
+interface DayBounds {
+  startMs: number;
+  endMs: number;
+}
+
+function getLocalDayBounds(nowMs: number): DayBounds {
+  const d = new Date(nowMs);
+  const startMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return { startMs, endMs: startMs + 86_400_000 };
+}
+
+export function fastStringFingerprint(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
+  }
+  return `${len}:${h1 >>> 0}:${h2 >>> 0}`;
+}
 
 interface RawEspnLink {
   href?: string;
@@ -167,7 +199,7 @@ export function toCompactLogoUrl(rawUrl: unknown): string | null {
   const espnPrefix = "https://a.espncdn.com/i/";
   if (url.startsWith(espnPrefix)) {
     const relPath = url.slice("https://a.espncdn.com".length);
-    return `https://a.espncdn.com/combiner/i?img=${relPath}&w=48&h=48`;
+    return `https://a.espncdn.com/combiner/i?img=${relPath}&w=32&h=32`;
   }
   return url;
 }
@@ -262,22 +294,22 @@ function findHomeAway(competitors: readonly RawEspnCompetitor[]): {
   return { homeRaw: competitors[0], awayRaw: competitors[1] };
 }
 
-function formatLocalStartTime(startMs: number, fallback: string, nowMs = Date.now()): string {
+function formatLocalStartTime(
+  startMs: number,
+  fallback: string,
+  dayBounds: DayBounds,
+): string {
   if (!Number.isFinite(startMs) || startMs <= 0) return fallback.replace(" - ", " · ");
   const d = new Date(startMs);
-  const now = new Date(nowMs);
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
   const hours24 = d.getHours();
   const suffix = hours24 >= 12 ? "PM" : "AM";
   const hours12 = hours24 % 12 || 12;
   const mins = String(d.getMinutes()).padStart(2, "0");
   const timePart = `${hours12}:${mins} ${suffix}`;
-  if (sameDay) return `Today · ${timePart}`;
-  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  return `${dayNames[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()} · ${timePart}`;
+  if (startMs >= dayBounds.startMs && startMs < dayBounds.endMs) {
+    return `Today · ${timePart}`;
+  }
+  return `${DAY_NAMES[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()} · ${timePart}`;
 }
 
 function isSpecialStatus(raw: string, statusName: string): boolean {
@@ -296,13 +328,14 @@ function resolveRawStatusText(comp: RawEspnCompetition): string {
 function parseStatusInfo(
   comp: RawEspnCompetition,
   startMs: number,
+  dayBounds: DayBounds,
 ): { phase: GamePhase; text: string } {
   const st = comp.status?.type;
   const phase = mapEspnPhase(st?.state);
   const raw = resolveRawStatusText(comp);
   const statusName = readString(st?.name);
   if (phase === "pre" && startMs > 0 && !isSpecialStatus(raw, statusName)) {
-    return { phase, text: formatLocalStartTime(startMs, raw) };
+    return { phase, text: formatLocalStartTime(startMs, raw, dayBounds) };
   }
   return { phase, text: raw.replace(" - ", " · ") };
 }
@@ -318,7 +351,7 @@ function ordinalPeriod(period: number): string {
 
 function parseSoccerSeconds(comp: RawEspnCompetition, statusText: string): number | null {
   const display = readString(comp.status?.displayClock) || statusText;
-  const match = /\b(\d{1,3})'(?!\+)/.exec(display);
+  const match = SOCCER_MIN_RE.exec(display);
   const displayMin = match ? Number(match[1]) : 0;
   const rawClock = comp.status?.clock;
   const clockSec =
@@ -335,12 +368,12 @@ function parseCountdownSeconds(comp: RawEspnCompetition, statusText: string): nu
     return Math.floor(rawClock);
   }
   const source = readString(comp.status?.displayClock) || statusText;
-  const mmss = /\b(\d{1,2}):(\d{2})\b/.exec(source);
+  const mmss = CLOCK_MMSS_RE.exec(source);
   if (mmss) {
     const secs = Number(mmss[1]) * 60 + Number(mmss[2]);
     return secs > 0 ? secs : null;
   }
-  const subMin = /\b(\d{1,2})\.\d+\b/.exec(source);
+  const subMin = CLOCK_SUBMIN_RE.exec(source);
   if (subMin) {
     const secs = Number(subMin[1]);
     return secs > 0 ? secs : null;
@@ -350,10 +383,10 @@ function parseCountdownSeconds(comp: RawEspnCompetition, statusText: string): nu
 
 function extractPeriodLabel(comp: RawEspnCompetition, statusText: string): string {
   const stripped = statusText
-    .replace(/\b\d{1,2}:\d{2}(?:\.\d+)?\b/g, "")
-    .replace(/\b\d{1,2}\.\d+\b/g, "")
-    .replace(/^[\s·-]+|[\s·-]+$/g, "")
-    .replace(/\s+/g, " ")
+    .replace(STRIP_CLOCK_RE, "")
+    .replace(STRIP_SUBMIN_RE, "")
+    .replace(STRIP_EDGE_RE, "")
+    .replace(MULTI_SPACE_RE, " ")
     .trim();
   if (stripped) return stripped;
   const period = comp.status?.period;
@@ -414,6 +447,19 @@ export function reconcileLiveClocks(
       clock: { ...nextClock, fetchedAtMs: nowMs, running: !unchanged },
     };
   });
+}
+
+export function freezeLeagueClocks(
+  games: readonly GameSummary[],
+  nowMs = Date.now(),
+): { games: GameSummary[]; changed: boolean } {
+  let changed = false;
+  const out = games.map((game) => {
+    if (game.phase !== "live" || !game.clock || !game.clock.running) return game;
+    changed = true;
+    return { ...game, clock: { ...game.clock, fetchedAtMs: nowMs, running: false } };
+  });
+  return { games: changed ? out : (games as GameSummary[]), changed };
 }
 
 export function formatLiveStatusText(game: GameSummary, nowMs: number): string {
@@ -545,6 +591,7 @@ function parseSingleEvent(
   league: LeagueId,
   raw: RawEspnEvent,
   fetchedAtMs: number,
+  dayBounds: DayBounds,
 ): GameSummary | null {
   if (!raw || typeof raw !== "object" || !readString(raw.id)) return null;
   const comp = pickCompetition(raw);
@@ -554,7 +601,7 @@ function parseSingleEvent(
   const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
   const { homeRaw, awayRaw } = findHomeAway(competitors);
   const startTimeMs = parseStartTime(raw.date);
-  const status = parseStatusInfo(comp, startTimeMs);
+  const status = parseStatusInfo(comp, startTimeMs, dayBounds);
   const { possessionId, situation } = extractSituation(comp, status.phase);
   const clock = parseGameClock(league, comp, status.phase, status.text, fetchedAtMs);
   const venue = extractVenue(comp);
@@ -595,9 +642,10 @@ export function parseEspnScoreboardStrict(
   if (events !== undefined && !Array.isArray(events)) {
     return { ok: false, games: [] };
   }
+  const dayBounds = getLocalDayBounds(fetchedAtMs);
   const out: GameSummary[] = [];
   for (const event of (events as RawEspnEvent[] | undefined) ?? []) {
-    const summary = parseSingleEvent(league, event, fetchedAtMs);
+    const summary = parseSingleEvent(league, event, fetchedAtMs, dayBounds);
     if (summary) out.push(summary);
   }
   return { ok: true, games: out };
@@ -642,22 +690,19 @@ export function sortGames(
   favoriteTeams: readonly string[],
   pinnedIds: readonly string[],
 ): GameSummary[] {
+  if (games.length <= 1) return [...games];
   const favSet = buildFavoriteSet(favoriteTeams);
   const pinSet = new Set(pinnedIds);
-
-  return [...games].sort((a, b) => {
-    const phaseDiff = phaseRank(a.phase) - phaseRank(b.phase);
-    if (phaseDiff !== 0) return phaseDiff;
-
-    const pinDiff = Number(pinSet.has(b.id)) - Number(pinSet.has(a.id));
-    if (pinDiff !== 0) return pinDiff;
-
-    const favDiff =
-      Number(isFavoriteGame(b, favSet)) - Number(isFavoriteGame(a, favSet));
-    if (favDiff !== 0) return favDiff;
-
-    return sortableTime(a.startTimeMs) - sortableTime(b.startTimeMs);
-  });
+  const keyed = games.map((game) => ({
+    game,
+    rank:
+      phaseRank(game.phase) * 4 +
+      (pinSet.has(game.id) ? 0 : 2) +
+      (isFavoriteGame(game, favSet) ? 0 : 1),
+    time: sortableTime(game.startTimeMs),
+  }));
+  keyed.sort((a, b) => a.rank - b.rank || a.time - b.time);
+  return keyed.map((entry) => entry.game);
 }
 
 export function selectActiveLiveCardGames(
@@ -711,6 +756,19 @@ export function computePollDelayMs(
   if (uiVisible) return POLL_OPEN_IDLE_MS;
   if (games.some((g) => g.phase === "pre")) return POLL_PRE_BG_MS;
   return POLL_IDLE_BG_MS;
+}
+
+export function selectDueLeagues(
+  leagues: readonly LeagueId[],
+  dueByLeague: Readonly<Partial<Record<LeagueId, number>>>,
+  nowMs: number,
+  forceAll = false,
+): LeagueId[] {
+  if (forceAll) return [...leagues];
+  return leagues.filter((league) => {
+    const dueAt = dueByLeague[league];
+    return dueAt === undefined || nowMs >= dueAt;
+  });
 }
 
 export interface ScoreAlert {
@@ -843,9 +901,17 @@ export function parseEspnTeams(league: LeagueId, jsonText: string): TeamOption[]
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function teamMatchesQuery(team: TeamOption, needle: string): boolean {
+function compareNamesFast(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function getTeamHaystack(team: TeamOption): string {
+  const cached = TEAM_HAYSTACK_CACHE.get(team);
+  if (cached !== undefined) return cached;
   const hay = `${team.abbr} ${team.name} ${team.fullName ?? ""}`.toLowerCase();
-  return hay.includes(needle);
+  TEAM_HAYSTACK_CACHE.set(team, hay);
+  return hay;
 }
 
 export function filterTeams(
@@ -855,11 +921,14 @@ export function filterTeams(
 ): TeamOption[] {
   const normalizedStarred = buildFavoriteSet(Array.from(starredKeys));
   const needle = query.trim().toLowerCase();
-  const matched = needle ? teams.filter((t) => teamMatchesQuery(t, needle)) : [...teams];
-  return matched.sort((a, b) => {
-    const aStar = normalizedStarred.has(teamKey(a.league, a.abbr));
-    const bStar = normalizedStarred.has(teamKey(b.league, b.abbr));
-    if (aStar !== bStar) return aStar ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
+  const starred: TeamOption[] = [];
+  const rest: TeamOption[] = [];
+  for (const team of teams) {
+    if (needle && !getTeamHaystack(team).includes(needle)) continue;
+    if (normalizedStarred.has(teamKey(team.league, team.abbr))) starred.push(team);
+    else rest.push(team);
+  }
+  starred.sort((a, b) => compareNamesFast(a.name, b.name));
+  rest.sort((a, b) => compareNamesFast(a.name, b.name));
+  return [...starred, ...rest];
 }

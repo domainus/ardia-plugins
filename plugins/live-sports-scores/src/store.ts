@@ -3,14 +3,18 @@ import { fetch } from "ardia/net";
 import { get, set } from "ardia/storage";
 import { open as openTab } from "ardia/tabs";
 import {
+  buildFavoriteSet,
   computePollDelayMs,
   detectScoreIncreases,
   detectScoreNotifications,
+  freezeLeagueClocks,
+  isFavoriteGame,
   parseEspnScoreboardStrict,
   parseEspnTeams,
   reconcileLiveClocks,
   scoreboardUrl,
   selectActiveLiveCardGames,
+  selectDueLeagues,
   sortGames,
   teamsUrl,
 } from "./espn";
@@ -112,36 +116,90 @@ let flashTimer: ReturnType<typeof setTimeout> | null = null;
 let autoCycleTimer: ReturnType<typeof setInterval> | null = null;
 let wakeTimer: ReturnType<typeof setInterval> | null = null;
 let clockTimer: ReturnType<typeof setInterval> | null = null;
-let wakeStarted = false;
+let wakeIntervalMs = 0;
+let wakeScheduleGen = 0;
 let lastWakeBeatAt = Date.now();
-let lastPollCompletedAt = 0;
 let cardHovered = false;
 let manualPauseUntil = 0;
 let clockPauseUntil = 0;
 let fetchInFlight = false;
 let refreshQueued = false;
+let queuedForceAll = false;
 let liveCardHandle: unknown = null;
 let dockHandle: unknown = null;
 let reconcileRunning = false;
 let reconcilePending = false;
 let pendingDockRemount = false;
 let gamesByLeague: Partial<Record<LeagueId, GameSummary[]>> = {};
+let rawBodyByLeague: Partial<Record<LeagueId, string>> = {};
+let leagueNextDueAt: Partial<Record<LeagueId, number>> = {};
+let lastFooterSig = "";
+let lastLiveCardSig = "";
 const teamFetchInFlight = new Set<LeagueId>();
 const logoFetchInFlight = new Set<string>();
 const dismissedAutoPins = new Set<string>();
 let saveChain: Promise<void> = Promise.resolve();
 
-function emit(): void {
-  for (const listener of viewListeners.values()) {
-    try {
-      listener();
-    } catch {}
+function computeFooterSig(snap: StoreSnapshot): string {
+  const anyOpen = snap.onboardingOpen || snap.popoverOpen;
+  const hasLive = snap.games.some((g) => g.phase === "live");
+  const needsSetup = snap.ready && !snap.prefs.onboarded;
+  const hasError = Boolean(snap.error);
+  return `${anyOpen}|${hasLive}|${needsSetup}|${hasError}|${snap.prefs.footerCorner}`;
+}
+
+function summarizeSideSig(
+  side: GameSummary["away"],
+  flashKey: string,
+  snap: StoreSnapshot,
+): string {
+  if (!side) return "";
+  const logoReady = side.logo && snap.logoCache[side.logo] ? 1 : 0;
+  const flashing = snap.scoreFlashes[flashKey] ? 1 : 0;
+  const poss = side.hasPossession ? 1 : 0;
+  return `${side.score}:${poss}:${logoReady}:${flashing}`;
+}
+
+function summarizeCardGameSig(game: GameSummary, snap: StoreSnapshot): string {
+  const awaySig = summarizeSideSig(game.away, `${game.id}:away`, snap);
+  const homeSig = summarizeSideSig(game.home, `${game.id}:home`, snap);
+  const c = game.clock;
+  const clk = c ? `${c.seconds}:${Number(c.running)}:${c.fetchedAtMs}` : "";
+  const rz = game.situation?.isRedZone ? 1 : 0;
+  return `${game.id}|${game.phase}|${game.statusText}|${awaySig}|${homeSig}|${rz}|${clk}`;
+}
+
+function computeLiveCardSig(snap: StoreSnapshot): string {
+  const list = snap.liveCardGames;
+  if (list.length === 0) return "empty";
+  const parts = [
+    snap.activeCardGameId ?? "",
+    String(snap.cardPulseSeq),
+    String(snap.cardPulseDir),
+  ];
+  for (const game of list) parts.push(summarizeCardGameSig(game, snap));
+  return parts.join(";");
+}
+
+function emitSelective(): void {
+  const footerSig = computeFooterSig(state);
+  if (footerSig !== lastFooterSig) {
+    lastFooterSig = footerSig;
+    notifyView("footer");
+  }
+  const cardSig = computeLiveCardSig(state);
+  if (cardSig !== lastLiveCardSig) {
+    lastLiveCardSig = cardSig;
+    if (viewListeners.has("live-card")) notifyView("live-card");
+  }
+  if ((state.popoverOpen || state.onboardingOpen) && viewListeners.has("dock")) {
+    notifyView("dock");
   }
 }
 
 function setState(patch: Partial<StoreSnapshot>): void {
   state = { ...state, ...patch };
-  emit();
+  emitSelective();
 }
 
 function formatClock(date: Date): string {
@@ -235,6 +293,14 @@ async function reconcileDockSlot(forceRemount: boolean): Promise<void> {
 }
 
 async function reconcileDynamicChrome(forceRemountDock = false): Promise<void> {
+  if (
+    !forceRemountDock &&
+    !reconcileRunning &&
+    wantsLiveCard() === (liveCardHandle !== null) &&
+    wantsDockPanel() === (dockHandle !== null)
+  ) {
+    return;
+  }
   if (forceRemountDock) pendingDockRemount = true;
   if (reconcileRunning) {
     reconcilePending = true;
@@ -261,6 +327,44 @@ function runDetached(fn: () => void): void {
   void Promise.resolve().then(fn);
 }
 
+const MIN_POLL_WAIT_MS = 2_000;
+const FAILED_RETRY_MS = 30_000;
+
+function leagueHasLiveCard(league: LeagueId): boolean {
+  if (!wantsLiveCard()) return false;
+  return state.liveCardGames.some((g) => g.league === league);
+}
+
+function clampLeagueDueTimes(nowMs: number): void {
+  for (const league of state.prefs.leagues) {
+    const games = gamesByLeague[league];
+    if (!games) continue;
+    const maxDelay = computePollDelayMs(
+      games,
+      state.popoverOpen,
+      leagueHasLiveCard(league),
+      nowMs,
+    );
+    const curDue = leagueNextDueAt[league];
+    if (curDue === undefined || curDue > nowMs + maxDelay) {
+      leagueNextDueAt[league] = nowMs + maxDelay;
+    }
+  }
+}
+
+function computeNextPollWaitMs(nowMs: number): number {
+  let earliest = Number.MAX_SAFE_INTEGER;
+  for (const league of state.prefs.leagues) {
+    const dueAt = leagueNextDueAt[league];
+    if (dueAt === undefined) return MIN_POLL_WAIT_MS;
+    if (dueAt < earliest) earliest = dueAt;
+  }
+  if (earliest === Number.MAX_SAFE_INTEGER) {
+    return computePollDelayMs(state.games, state.popoverOpen, wantsLiveCard(), nowMs);
+  }
+  return Math.max(MIN_POLL_WAIT_MS, earliest - nowMs);
+}
+
 function scheduleNextPoll(): void {
   pollScheduleGen += 1;
   const gen = pollScheduleGen;
@@ -269,17 +373,15 @@ function scheduleNextPoll(): void {
     pollTimer = null;
   }
   if (!state.prefs.onboarded) return;
-  const delay = computePollDelayMs(
-    state.games,
-    state.popoverOpen,
-    wantsLiveCard(),
-  );
+  const nowMs = Date.now();
+  clampLeagueDueTimes(nowMs);
+  const delay = computeNextPollWaitMs(nowMs);
   runDetached(() => {
     if (gen !== pollScheduleGen || !state.prefs.onboarded) return;
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = setTimeout(() => {
       pollTimer = null;
-      void refreshScores();
+      void refreshScores(false);
     }, delay);
   });
 }
@@ -324,14 +426,19 @@ function deriveGameState(prefs: SportsPrefs): {
   };
 }
 
-async function fetchLeagueGames(
-  league: LeagueId,
-  slate: DateSlate = "today",
-): Promise<{
+interface LeagueFetchOutcome {
   league: LeagueId;
   games: GameSummary[];
   ok: boolean;
-}> {
+  unchanged: boolean;
+  rawBody: string | null;
+}
+
+async function fetchLeagueGames(
+  league: LeagueId,
+  slate: DateSlate = "today",
+  prevRawBody?: string,
+): Promise<LeagueFetchOutcome> {
   try {
     const res = await fetch(scoreboardUrl(league, slate), {
       method: "GET",
@@ -339,12 +446,25 @@ async function fetchLeagueGames(
       timeoutMs: 8000,
     });
     if (res.status < 200 || res.status >= 300 || !res.body) {
-      return { league, games: [], ok: false };
+      return { league, games: [], ok: false, unchanged: false, rawBody: null };
+    }
+    if (
+      prevRawBody !== undefined &&
+      res.body.length === prevRawBody.length &&
+      res.body === prevRawBody
+    ) {
+      return { league, games: [], ok: true, unchanged: true, rawBody: prevRawBody };
     }
     const parsed = parseEspnScoreboardStrict(league, res.body);
-    return { league, games: parsed.games, ok: parsed.ok };
+    return {
+      league,
+      games: parsed.games,
+      ok: parsed.ok,
+      unchanged: false,
+      rawBody: parsed.ok ? res.body : null,
+    };
   } catch {
-    return { league, games: [], ok: false };
+    return { league, games: [], ok: false, unchanged: false, rawBody: null };
   }
 }
 
@@ -353,9 +473,10 @@ const AUTO_CYCLE_MS = 14_000;
 const MANUAL_PAUSE_MS = 25_000;
 const CLOCK_TICK_MS = 1_000;
 const CLOCK_SWIPE_PAUSE_MS = 1_500;
-const WAKE_BEAT_MS = 15_000;
-const WAKE_DRIFT_MS = 45_000;
+const WAKE_BEAT_ACTIVE_MS = 15_000;
+const WAKE_BEAT_IDLE_MS = 60_000;
 const WATCHDOG_GRACE_MS = 5_000;
+const MAX_LOGO_CACHE = 120;
 
 function recordScoreFlashes(keys: readonly string[]): void {
   if (keys.length === 0) return;
@@ -430,13 +551,22 @@ function activeCardHasRunningClock(): boolean {
   return Boolean(current && current.phase === "live" && current.clock?.running === true);
 }
 
+function dockVisibleGames(): GameSummary[] {
+  const list = state.selectedSlate === "today" ? state.games : state.slateGames;
+  const filter = state.selectedLeague;
+  if (filter === "all") return list;
+  if (filter === "starred") {
+    const favs = buildFavoriteSet(state.prefs.favoriteTeams);
+    return list.filter((g) => isFavoriteGame(g, favs));
+  }
+  return list.filter((g) => g.league === filter);
+}
+
 function dockHasRunningClock(): boolean {
-  return (
-    state.popoverOpen &&
-    !state.onboardingOpen &&
-    state.selectedSlate === "today" &&
-    hasRunningClock(state.games)
-  );
+  if (!state.popoverOpen || state.onboardingOpen || state.selectedSlate !== "today") {
+    return false;
+  }
+  return hasRunningClock(dockVisibleGames());
 }
 
 function notifyView(key: string): void {
@@ -479,32 +609,57 @@ function syncRealtimeClockTimer(): void {
   });
 }
 
-function isPollOverdue(now: number): boolean {
-  if (fetchInFlight || lastPollCompletedAt <= 0) return false;
-  const expected = computePollDelayMs(
-    state.games,
-    state.popoverOpen,
-    wantsLiveCard(),
-    now,
-  );
-  return now - lastPollCompletedAt >= expected + WATCHDOG_GRACE_MS;
+function isAnyLeagueOverdue(nowMs: number): boolean {
+  if (fetchInFlight) return false;
+  for (const league of state.prefs.leagues) {
+    const dueAt = leagueNextDueAt[league];
+    if (dueAt !== undefined && nowMs >= dueAt + WATCHDOG_GRACE_MS) return true;
+    const games = gamesByLeague[league];
+    if (!games) continue;
+    const expected = computePollDelayMs(
+      games,
+      state.popoverOpen,
+      leagueHasLiveCard(league),
+      nowMs,
+    );
+    if (dueAt !== undefined && dueAt > nowMs + expected + WATCHDOG_GRACE_MS) {
+      leagueNextDueAt[league] = nowMs;
+      return true;
+    }
+  }
+  return false;
 }
 
-function startWakeHeartbeat(): void {
-  if (wakeStarted) return;
-  wakeStarted = true;
+function desiredWakeIntervalMs(nowMs: number): number {
+  const delay = computePollDelayMs(state.games, state.popoverOpen, wantsLiveCard(), nowMs);
+  return delay <= 60_000 ? WAKE_BEAT_ACTIVE_MS : WAKE_BEAT_IDLE_MS;
+}
+
+function syncWakeHeartbeat(): void {
+  const nextMs = desiredWakeIntervalMs(Date.now());
+  if (wakeTimer !== null && wakeIntervalMs === nextMs) return;
+  wakeScheduleGen += 1;
+  const gen = wakeScheduleGen;
+  if (wakeTimer !== null) {
+    clearInterval(wakeTimer);
+    wakeTimer = null;
+  }
+  wakeIntervalMs = nextMs;
   lastWakeBeatAt = Date.now();
+  const driftThreshold = nextMs * 2 + 15_000;
   runDetached(() => {
-    if (wakeTimer !== null) return;
+    if (gen !== wakeScheduleGen || wakeTimer !== null) return;
     wakeTimer = setInterval(() => {
       const now = Date.now();
       const elapsed = now - lastWakeBeatAt;
       lastWakeBeatAt = now;
       if (!state.prefs.onboarded) return;
-      if (elapsed > WAKE_DRIFT_MS || isPollOverdue(now)) {
-        void refreshScores();
+      if (elapsed > driftThreshold) {
+        void refreshScores(true);
+      } else if (isAnyLeagueOverdue(now)) {
+        void refreshScores(false);
       }
-    }, WAKE_BEAT_MS);
+    }, nextMs);
   });
 }
 
@@ -526,6 +681,7 @@ function emitNotifications(
 function collectPrioritizedLogoUrls(
   liveCardGames: readonly GameSummary[],
   games: readonly GameSummary[],
+  limit: number,
 ): string[] {
   const seen = new Set<string>();
   const urls: string[] = [];
@@ -537,9 +693,32 @@ function collectPrioritizedLogoUrls(
       }
       seen.add(url);
       urls.push(url);
+      if (urls.length >= limit) return urls;
     }
   }
-  return urls.slice(0, 60);
+  return urls;
+}
+
+function mergeLogoCacheWithLru(
+  prev: Record<string, string>,
+  additions: Record<string, string>,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...prev, ...additions };
+  const keys = Object.keys(merged);
+  if (keys.length <= MAX_LOGO_CACHE) return merged;
+  const protectedUrls = new Set<string>();
+  for (const g of state.liveCardGames) {
+    if (g.away?.logo) protectedUrls.add(g.away.logo);
+    if (g.home?.logo) protectedUrls.add(g.home.logo);
+  }
+  let excess = keys.length - MAX_LOGO_CACHE;
+  for (const key of keys) {
+    if (excess <= 0) break;
+    if (protectedUrls.has(key)) continue;
+    delete merged[key];
+    excess -= 1;
+  }
+  return merged;
 }
 
 async function fetchLogoDataUri(url: string): Promise<string | null> {
@@ -563,7 +742,9 @@ async function prefetchGameLogos(
   liveCardGames: readonly GameSummary[],
   games: readonly GameSummary[],
 ): Promise<void> {
-  const urls = collectPrioritizedLogoUrls(liveCardGames, games);
+  const extraGames = state.popoverOpen ? games : [];
+  const limit = state.popoverOpen ? 36 : 16;
+  const urls = collectPrioritizedLogoUrls(liveCardGames, extraGames, limit);
   if (urls.length === 0) return;
 
   const BATCH_SIZE = 6;
@@ -583,7 +764,7 @@ async function prefetchGameLogos(
       }
     }
     if (added > 0) {
-      setState({ logoCache: { ...state.logoCache, ...additions } });
+      setState({ logoCache: mergeLogoCacheWithLru(state.logoCache, additions) });
     }
   }
 }
@@ -596,72 +777,152 @@ function formatErrorStatus(failed: readonly LeagueId[], anyOk: boolean): string 
 }
 
 function mergeLeagueResults(
-  results: ReadonlyArray<{ league: LeagueId; games: GameSummary[]; ok: boolean }>,
+  results: readonly LeagueFetchOutcome[],
   nowMs: number,
-): { failed: LeagueId[]; anyOk: boolean } {
-  const failed: LeagueId[] = [];
+): { failed: LeagueId[]; anyOk: boolean; anyChanged: boolean } {
+  const stale = new Set<LeagueId>(state.staleLeagues);
   let anyOk = false;
+  let anyChanged = false;
   for (const r of results) {
-    if (r.ok) {
-      anyOk = true;
-      const reconciled = reconcileLiveClocks(gamesByLeague[r.league] ?? [], r.games, nowMs);
-      gamesByLeague = { ...gamesByLeague, [r.league]: reconciled };
-    } else {
-      failed.push(r.league);
+    if (!r.ok) {
+      stale.add(r.league);
+      leagueNextDueAt[r.league] = nowMs + FAILED_RETRY_MS;
+      continue;
     }
+    stale.delete(r.league);
+    anyOk = true;
+    const prevList = gamesByLeague[r.league] ?? [];
+    if (r.unchanged) {
+      const frozen = freezeLeagueClocks(prevList, nowMs);
+      if (frozen.changed) {
+        gamesByLeague = { ...gamesByLeague, [r.league]: frozen.games };
+        anyChanged = true;
+      }
+    } else {
+      const reconciled = reconcileLiveClocks(prevList, r.games, nowMs);
+      gamesByLeague = { ...gamesByLeague, [r.league]: reconciled };
+      if (r.rawBody !== null) rawBodyByLeague[r.league] = r.rawBody;
+      anyChanged = true;
+    }
+    const nextDelay = computePollDelayMs(
+      gamesByLeague[r.league] ?? [],
+      state.popoverOpen,
+      leagueHasLiveCard(r.league),
+      nowMs,
+    );
+    leagueNextDueAt[r.league] = nowMs + nextDelay;
   }
-  return { failed, anyOk };
+  const failed = state.prefs.leagues.filter((id) => stale.has(id));
+  return { failed, anyOk, anyChanged };
 }
 
-export async function refreshScores(): Promise<void> {
+function applyUnchangedRefresh(
+  failed: LeagueId[],
+  anyOk: boolean,
+  nowMs: number,
+): void {
+  const nextUpdated = anyOk ? `Updated ${formatClock(new Date(nowMs))}` : state.updatedAt;
+  const nextError = formatErrorStatus(failed, anyOk);
+  const errorChanged =
+    nextError !== state.error || failed.length !== state.staleLeagues.length;
+  state = {
+    ...state,
+    loading: false,
+    staleLeagues: failed,
+    error: nextError,
+    updatedAt: nextUpdated,
+  };
+  if (errorChanged) emitSelective();
+  else if (state.popoverOpen) notifyView("dock");
+}
+
+function finishRefreshCycle(): void {
+  syncAutoCycleTimer();
+  syncRealtimeClockTimer();
+  syncWakeHeartbeat();
+  if (refreshQueued) {
+    const nextForce = queuedForceAll;
+    refreshQueued = false;
+    queuedForceAll = false;
+    void refreshScores(nextForce);
+  } else {
+    scheduleNextPoll();
+  }
+}
+
+function applyChangedRefresh(
+  prevGames: readonly GameSummary[],
+  failed: LeagueId[],
+  anyOk: boolean,
+  nowMs: number,
+): void {
+  const derived = deriveGameState(state.prefs);
+  setState({
+    loading: false,
+    games: derived.games,
+    liveCardGames: derived.liveCardGames,
+    activeCardGameId: derived.activeCardGameId,
+    staleLeagues: failed,
+    error: formatErrorStatus(failed, anyOk),
+    updatedAt: anyOk ? `Updated ${formatClock(new Date(nowMs))}` : state.updatedAt,
+    clockNowMs: nowMs,
+  });
+  if (anyOk) {
+    recordScoreFlashes(detectScoreIncreases(prevGames, derived.games));
+    emitNotifications(prevGames, derived.games);
+    void prefetchGameLogos(derived.liveCardGames, dockVisibleGames());
+  }
+}
+
+export async function refreshScores(forceAll = false): Promise<void> {
   if (state.prefs.leagues.length === 0) return;
   if (fetchInFlight) {
     refreshQueued = true;
+    if (forceAll) queuedForceAll = true;
     return;
   }
+  const targetLeagues = selectDueLeagues(
+    state.prefs.leagues,
+    leagueNextDueAt,
+    Date.now(),
+    forceAll,
+  );
+  if (targetLeagues.length === 0) {
+    scheduleNextPoll();
+    return;
+  }
+
   fetchInFlight = true;
   const gen = prefsGeneration;
-  const targetLeagues = [...state.prefs.leagues];
-  setState({ loading: true });
+  if (state.popoverOpen) {
+    state = { ...state, loading: true };
+    notifyView("dock");
+  }
 
   try {
     const prevGames = state.games;
     const results = await Promise.all(
-      targetLeagues.map((league) => fetchLeagueGames(league, "today")),
+      targetLeagues.map((league) =>
+        fetchLeagueGames(league, "today", rawBodyByLeague[league]),
+      ),
     );
     if (gen !== prefsGeneration) return;
 
     const nowMs = Date.now();
-    const { failed, anyOk } = mergeLeagueResults(results, nowMs);
-    const derived = deriveGameState(state.prefs);
-    setState({
-      loading: false,
-      games: derived.games,
-      liveCardGames: derived.liveCardGames,
-      activeCardGameId: derived.activeCardGameId,
-      staleLeagues: failed,
-      error: formatErrorStatus(failed, anyOk),
-      updatedAt: anyOk ? `Updated ${formatClock(new Date(nowMs))}` : state.updatedAt,
-      clockNowMs: nowMs,
-    });
-    if (anyOk) {
-      recordScoreFlashes(detectScoreIncreases(prevGames, derived.games));
-      emitNotifications(prevGames, derived.games);
-      void prefetchGameLogos(derived.liveCardGames, derived.games);
+    const { failed, anyOk, anyChanged } = mergeLeagueResults(results, nowMs);
+    if (!anyChanged && failed.length === 0) {
+      applyUnchangedRefresh(failed, anyOk, nowMs);
+      return;
     }
+    applyChangedRefresh(prevGames, failed, anyOk, nowMs);
   } finally {
     fetchInFlight = false;
-    lastPollCompletedAt = Date.now();
-    if (state.loading) setState({ loading: false });
-    await reconcileDynamicChrome();
-    syncAutoCycleTimer();
-    syncRealtimeClockTimer();
-    if (refreshQueued) {
-      refreshQueued = false;
-      void refreshScores();
-    } else {
-      scheduleNextPoll();
+    if (state.loading) {
+      state = { ...state, loading: false };
+      if (state.popoverOpen) notifyView("dock");
     }
+    await reconcileDynamicChrome();
+    finishRefreshCycle();
   }
 }
 
@@ -684,11 +945,11 @@ export async function bootStore(): Promise<void> {
   });
 
   await reconcileDynamicChrome();
-  startWakeHeartbeat();
+  syncWakeHeartbeat();
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
   if (!needsSetup) {
-    void refreshScores();
+    void refreshScores(true);
   }
 }
 
@@ -718,8 +979,13 @@ export function togglePopover(): void {
   setState({ popoverOpen: nextOpen, onboardingOpen: false });
   void reconcileDynamicChrome(nextOpen);
   syncRealtimeClockTimer();
-  if (nextOpen) void refreshScores();
-  else scheduleNextPoll();
+  syncWakeHeartbeat();
+  if (nextOpen) {
+    void prefetchGameLogos(state.liveCardGames, dockVisibleGames());
+    void refreshScores(true);
+  } else {
+    scheduleNextPoll();
+  }
 }
 
 export function closeOverlays(): void {
@@ -727,6 +993,7 @@ export function closeOverlays(): void {
   setState({ popoverOpen: false, onboardingOpen: false });
   void reconcileDynamicChrome();
   syncRealtimeClockTimer();
+  syncWakeHeartbeat();
   scheduleNextPoll();
 }
 
@@ -746,10 +1013,16 @@ export async function completeOnboarding(
   });
   const enabledSet = new Set(merged.leagues);
   const prunedCache: Partial<Record<LeagueId, GameSummary[]>> = {};
+  const prunedBodies: Partial<Record<LeagueId, string>> = {};
+  const prunedDue: Partial<Record<LeagueId, number>> = {};
   for (const league of merged.leagues) {
     if (gamesByLeague[league]) prunedCache[league] = gamesByLeague[league];
+    if (rawBodyByLeague[league]) prunedBodies[league] = rawBodyByLeague[league];
+    if (leagueNextDueAt[league] !== undefined) prunedDue[league] = leagueNextDueAt[league];
   }
   gamesByLeague = prunedCache;
+  rawBodyByLeague = prunedBodies;
+  leagueNextDueAt = prunedDue;
   const validFilter: LeagueFilter =
     state.selectedLeague === "all" ||
     (state.selectedLeague === "starred" && merged.favoriteTeams.length > 0) ||
@@ -774,7 +1047,8 @@ export async function completeOnboarding(
   await reconcileDynamicChrome();
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
-  void refreshScores();
+  syncWakeHeartbeat();
+  void refreshScores(true);
 }
 
 export async function togglePinGame(gameId: string): Promise<void> {
@@ -807,7 +1081,9 @@ export async function togglePinGame(gameId: string): Promise<void> {
   await reconcileDynamicChrome();
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
+  syncWakeHeartbeat();
   scheduleNextPoll();
+  void prefetchGameLogos(derived.liveCardGames, []);
 }
 
 export async function toggleFavoriteTeam(key: string): Promise<void> {
@@ -833,11 +1109,17 @@ export async function toggleFavoriteTeam(key: string): Promise<void> {
   await reconcileDynamicChrome();
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
+  syncWakeHeartbeat();
   scheduleNextPoll();
+  void prefetchGameLogos(derived.liveCardGames, []);
 }
 
 export function selectLeagueFilter(league: LeagueFilter): void {
   setState({ selectedLeague: league });
+  syncRealtimeClockTimer();
+  if (state.popoverOpen) {
+    void prefetchGameLogos(state.liveCardGames, dockVisibleGames());
+  }
 }
 
 export async function selectDateSlate(slate: DateSlate): Promise<void> {
@@ -845,7 +1127,7 @@ export async function selectDateSlate(slate: DateSlate): Promise<void> {
     slateGeneration += 1;
     setState({ selectedSlate: "today", slateGames: [], slateLoading: false });
     syncRealtimeClockTimer();
-    void refreshScores();
+    void refreshScores(true);
     return;
   }
   const gen = ++slateGeneration;
@@ -919,7 +1201,9 @@ export async function restoreAutoPinnedGames(): Promise<void> {
   await reconcileDynamicChrome();
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
+  syncWakeHeartbeat();
   scheduleNextPoll();
+  void prefetchGameLogos(derived.liveCardGames, []);
   void notify("Live Sports", "Restored auto-pinned favorite games.");
 }
 

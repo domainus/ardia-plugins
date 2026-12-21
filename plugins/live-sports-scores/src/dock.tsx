@@ -48,7 +48,7 @@ export default function LiveSportsDock(_props: unknown, cx: ViewContext) {
       onToggleFavoriteTeam={(key) => void toggleFavoriteTeam(key)}
       onOpenGame={(url) => void openGameInTab(url)}
       onRefresh={() => {
-        if (snap.selectedSlate === "today") void refreshScores();
+        if (snap.selectedSlate === "today") void refreshScores(true);
         else void selectDateSlate(snap.selectedSlate);
       }}
       onOpenSetup={openOnboarding}

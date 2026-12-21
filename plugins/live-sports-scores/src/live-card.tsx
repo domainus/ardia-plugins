@@ -66,7 +66,6 @@ function BreathingLiveDot(props: {
   isLive: boolean;
   hovered: boolean;
   pulseDim: boolean;
-  onFlip: () => void;
 }) {
   if (!props.isLive) {
     return <div class="size-[5px] rounded-full bg-muted shrink-0" />;
@@ -82,8 +81,7 @@ function BreathingLiveDot(props: {
       radius={3}
       opacity={props.pulseDim ? 0.35 : 1}
       easing="ease-in-out"
-      durationMs={1100}
-      onSettle={props.onFlip}
+      durationMs={950}
       class="bg-danger shrink-0"
     />
   );
@@ -342,7 +340,6 @@ function CardSlideContent(props: {
   hovered: boolean;
   pulseDim: boolean;
   interactive: boolean;
-  onFlipPulse: () => void;
   onOpenScoreboard?: () => void;
   onStep?: (dir: -1 | 1) => void;
 }) {
@@ -362,7 +359,6 @@ function CardSlideContent(props: {
             isLive={isLive}
             hovered={hovered}
             pulseDim={props.pulseDim}
-            onFlip={props.onFlipPulse}
           />
           <div class="text-[10px] leading-[12px] font-semibold text-muted whitespace-nowrap shrink-0">
             {game.leagueLabel}
@@ -465,7 +461,6 @@ function OutgoingSlide(props: {
         hovered={false}
         pulseDim={false}
         interactive={false}
-        onFlipPulse={() => {}}
       />
     </Animated>
   );
@@ -495,11 +490,14 @@ function clearAllTimers(bag: TimerBag): void {
   bag.snap = clearTimer(bag.snap);
 }
 
+function isLivePulseDim(game: GameSummary, clockNowMs: number): boolean {
+  return game.clock?.running === true && Math.floor(clockNowMs / 1000) % 2 === 1;
+}
+
 export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   const [snap, setSnap] = cx.useState(() => getSnapshot());
   const [dragX, setDragX] = cx.useState(0);
   const [hovered, setHovered] = cx.useState(false);
-  const [pulseDim, setPulseDim] = cx.useState(false);
   const [trans, setTrans] = cx.useState<CardTransition | null>(null);
   const subRef = cx.useRef(false);
   const swipeRef = cx.useRef(createSwipeState());
@@ -604,6 +602,7 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
 
   const motion = computeActiveMotion(trans, dragX);
   const settleCb = trans?.phase === "run" ? handleSettle : undefined;
+  const pulseDim = isLivePulseDim(current, snap.clockNowMs);
 
   return (
     <div class="w-full h-[42px] max-h-[42px] shrink-0 overflow-hidden flex flex-col justify-end pt-[4px]">
@@ -648,7 +647,6 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
             hovered={hovered}
             pulseDim={pulseDim}
             interactive
-            onFlipPulse={() => setPulseDim((p) => !p)}
             onOpenScoreboard={() => {
               if (!shouldSuppressClick(swipeRef.current, Date.now())) togglePopover();
             }}

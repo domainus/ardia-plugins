@@ -2,6 +2,16 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.26.0] - 2026-12-21
+### Performance & Efficiency
+- **`live-sports-scores` (`v1.12.0`):**
+  - **Per-league independent polling scheduler (`selectDueLeagues`):** Stops re-fetching idle/finished/later-today leagues (like 850 KB CFB or 270 KB NFL JSONs) every 10s when only one league has a live game — each league wakes up strictly on its own cadence (`10s` live visible, `30s` live background / imminent kickoff, `5m` later today, `15m` finished/idle). Manual refresh and opening the dock still force-refresh all leagues immediately.
+  - **Zero-parse unchanged-response fast path:** Compares incoming ESPN response bodies using native C string equality (`length` + `===`) before calling `JSON.parse()` — cutting steady-state unchanged polls from ~3.3ms (or ~50–80ms in QuickJS) to ~0.03ms (~100×–1000× faster) while still accurately freezing stopped live clocks.
+  - **Targeted view notifications & render signatures (`emitSelective`):** Computes lightweight signatures for `footer` and `live-card` and skips `dock` notifications when closed — eliminating background `loading: true` flashes and cutting unnecessary GPUI vDOM bridge serializations by 50%–360×.
+  - **Eliminated `BreathingLiveDot` `onSettle` IPC loop:** Synchronized the smooth GPU pulse with the 1-second clock tick instead of firing Rust→QuickJS `onSettle` callbacks every 1.1s (cutting live-card bridge round-trips in half and eliminating ~3,270 IPC events/hour).
+  - **Viewport-lazy 32×32 Retina logos + 120-entry LRU cache:** When the dock is closed, only fetches logos for pinned footer card games (2–4 instead of 60); switched ESPN combiner logos from `48×48` to `32×32` (41% smaller, exact 2× Retina for 14–16px avatars) with bounded LRU memory eviction.
+  - **Zero-allocation hot paths & adaptive watchdog:** Single-pass scoreboard partitioning, `O(N)` precomputed sort keys in `sortGames`, `WeakMap`-cached ~4× faster `filterTeams`, precomputed local day bounds, hoisted regex constants, fast-path `reconcileDynamicChrome()`, filtered-view dock clock ticking, and adaptive `15s`/`60s` wake watchdog.
+
 ## [v1.25.1] - 2026-12-21
 ### Fixed
 - **`live-sports-scores` (`v1.11.1`):**
