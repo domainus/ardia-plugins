@@ -22,9 +22,12 @@ import {
 } from "../plugins/live-sports-scores/src/espn";
 import {
   beginDragSwipe,
+  consumeWheelGesture,
   consumeWheelSwipe,
   createSwipeState,
   endDragSwipe,
+  moveDragSwipe,
+  rubberBandOffset,
   shouldSuppressClick,
   stepClampedIndex,
 } from "../plugins/live-sports-scores/src/gesture";
@@ -470,5 +473,30 @@ describe("live-sports-scores ESPN parser & helpers", () => {
 
     beginDragSwipe(swipe, { x: 100, y: 20 });
     expect(endDragSwipe(swipe, { x: 105, y: 60 }, 2400)).toBe(0);
+
+    // Rubber-band physics: damped at boundary, freer when neighbor exists
+    expect(Math.abs(rubberBandOffset(-40, false))).toBeLessThanOrEqual(10);
+    expect(Math.abs(rubberBandOffset(-40, true))).toBeGreaterThan(
+      Math.abs(rubberBandOffset(-40, false)),
+    );
+
+    const edgeSwipe = createSwipeState();
+    const preview = consumeWheelGesture(edgeSwipe, { dx: -14, dy: 0, unit: "pixels" }, 3000, false, true);
+    expect(preview.dir).toBe(0);
+    expect(preview.previewX).toBeLessThan(0);
+
+    const bounced = consumeWheelGesture(
+      createSwipeState(),
+      { dx: -36, dy: 0, unit: "pixels" },
+      3100,
+      true,
+      false,
+    );
+    expect(bounced.dir).toBe(0);
+    expect(bounced.bounced).toBe(true);
+    expect(bounced.previewX).toBeLessThan(0);
+
+    beginDragSwipe(edgeSwipe, { x: 120, y: 20 });
+    expect(moveDragSwipe(edgeSwipe, { x: 96, y: 21 }, true, true)).toBeLessThan(0);
   });
 });

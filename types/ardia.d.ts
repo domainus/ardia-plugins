@@ -19,6 +19,23 @@ declare module "ardia/widgets" {
     size?: number;
     color?: string;
   }): unknown;
+  export function Animated(props: {
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    opacity?: number;
+    radius?: number;
+    fill?: string;
+    durationMs?: number;
+    easing?: "linear" | "ease-out" | "ease-in-out" | "spring";
+    stiffness?: number;
+    damping?: number;
+    onSettle?: () => void;
+    class?: string;
+    key?: string | number;
+    children?: unknown;
+  }): unknown;
   export function NativeSlot(props?: { name?: string }): unknown;
   export function TextInput(props: {
     value?: string;
@@ -187,6 +204,7 @@ declare namespace JSX {
       class?: string;
       onClick?: () => void;
       onMouseDown?: (event?: { x?: number; y?: number; clickCount?: number }) => void;
+      onMouseMove?: (event?: { x?: number; y?: number; clickCount?: number }) => void;
       onMouseUp?: (event?: { x?: number; y?: number; clickCount?: number }) => void;
       onScroll?: (event?: { dx?: number; dy?: number; unit?: "pixels" | "lines" }) => void;
       onHover?: () => void;

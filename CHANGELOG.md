@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.20.0] - 2026-12-21
+### Added
+- **`live-sports-scores` (`v1.8.0`):**
+  - **Native GPUI render-thread spring swipe animation:** Uses Ardia's native `<Animated easing="spring">` widget (zero per-frame JS turns, runs at native 120Hz ProMotion frame rate) for a silky dual-layer directional cross-slide + opacity transition when swiping or clicking `<` / `>`, live finger tracking during trackpad swipes & drags, and tactile Apple-style elastic rubber-band bounce at the first/last game boundary.
+
 ## [v1.18.0] - 2026-12-21
 ### Added
 - **`live-sports-scores` (`v1.7.0`):**

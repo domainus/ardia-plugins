@@ -2,7 +2,7 @@
   "manifest": 3,
   "id": "live-sports-scores",
   "name": "Live Sports Scores",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Facet-style live sports scores in your sidebar with a guided first-run onboarding wizard for placement, leagues, favorite teams, and live alerts.",
   "capabilities": {
     "net": true,
