@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.9.1] - 2026-12-21
+### Fixed
+- **`ai-smart-rename` (`v1.3.1`):**
+  - Changed the Toggle Rename Panel shortcut from `Mod+Alt+Shift+R` (which collided with Ardia's built-in Safe Mode chord `⌘⌥⇧R` / `Ctrl+Alt+Shift+R`) to `Mod+Alt+N` (`⌘⌥N` on macOS / `Ctrl+Alt+N` on Linux).
+
 ## [v1.10.0] - 2026-12-21
 ### Fixed & Polished
 - **`live-sports-scores` (`v1.4.0`) — Full QA & Visual Polish Pass (with GPT-6.3 Astra):**
