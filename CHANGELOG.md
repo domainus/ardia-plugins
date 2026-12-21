@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.1.0] - 2026-12-21
+### Changed
+- **`mutagen-sync-status` (`v1.5.0`):**
+  - Matched the sync icon color (`foreground`) and visual weight (`15px`) to Ardia's native Downloads button.
+  - Replaced the click toast with an anchored native-styled popover menu above the sidebar footer showing live session state, Local (Alpha) and Remote (Beta) endpoint connectivity/paths/file counts, conflict/error callouts, last-checked timestamp, and inline **Sync Now** / **Refresh** actions.
+
 ## [v1.0.0] - 2026-12-21
 ### Added
 - **`tidy-downloads` (`v1.3.0`):** Automatic messy download renaming with 0ms local fast-path, local tiny LLM + page-content excerpts, English/Original language mode, 2x parallel manual cleanup, heuristic fallback, and 30-item undo stack.

@@ -16,7 +16,7 @@ Custom **Manifest v3 plugins** for [Ardia Browser](https://github.com/ardia-brow
 | --- | :---: | --- | --- |
 | [**Tidy Downloads**](plugins/tidy-downloads/README.md) | `1.3.0` | Auto-renames generic or messy downloads (`download.tar.gz`, `document (1).pdf`, UUIDs, `IMG_...`) using a 0ms local fast-path + local tiny LLM + active-tab page excerpt, English/Original language toggle, and 30-item undo stack. | `Mod+Alt+D` + Command Bar |
 | [**Topic Tidy Tabs**](plugins/topic-tidy-tabs/README.md) | `1.6.0` | Groups loose unpinned tabs by semantic topic using a local tiny LLM + cached page excerpts, hooks Ardia's native broom **Tidy** button, auto-tidies after 6+ loose tabs sit idle for 90s, supports English/Original language mode, and atomic one-step undo. | `Mod+Alt+T` / `Mod+Alt+U` + native `Tidy` button |
-| [**Mutagen Sync Status**](plugins/mutagen-sync-status/README.md) | `1.4.1` | Minimal `28×28` native-styled sync status icon in the bottom-right corner of the sidebar footer (never overlaps Downloads, Update, or Space dots) with adaptive polling (60s ok / 5s syncing / 15s error) and Flush Now. | Bottom-right footer icon + Command Bar |
+| [**Mutagen Sync Status**](plugins/mutagen-sync-status/README.md) | `1.5.0` | Native-styled `28×28` sync icon matching the Downloads button in the bottom-right sidebar footer, with a clickable Downloads-style popover menu showing Local/Remote endpoint health, file counts, conflict alerts, and inline **Sync Now** / **Refresh** actions. | Bottom-right footer icon + popover + Command Bar |
 
 ---
 

@@ -2,8 +2,8 @@
   "manifest": 3,
   "id": "mutagen-sync-status",
   "name": "Mutagen Sync Status",
-  "version": "1.4.1",
-  "description": "Minimal native-styled Mutagen ardia-sync status icon aligned in the bottom-right corner of the sidebar footer (never overlaps Downloads, Update, or Space dots).",
+  "version": "1.5.0",
+  "description": "Native-styled Mutagen ardia-sync status icon aligned in the bottom-right corner of the sidebar footer with a detailed popover menu for endpoint health and one-click flush.",
   "capabilities": {
     "process": ["mutagen"],
     "chrome": true,
