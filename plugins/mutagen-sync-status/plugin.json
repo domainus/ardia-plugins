@@ -1,0 +1,31 @@
+{
+  "manifest": 3,
+  "id": "mutagen-sync-status",
+  "name": "Mutagen Sync Status",
+  "version": "1.4.1",
+  "description": "Minimal native-styled Mutagen ardia-sync status icon aligned in the bottom-right corner of the sidebar footer (never overlaps Downloads, Update, or Space dots).",
+  "capabilities": {
+    "process": ["mutagen"],
+    "chrome": true,
+    "shortcuts": true
+  },
+  "contributes": {
+    "slots": [
+      {
+        "slot": "sidebar.layout",
+        "mode": "append",
+        "view": "src/footer.tsx"
+      }
+    ],
+    "commands": [
+      {
+        "id": "mutagen-sync-status.refresh",
+        "title": "Mutagen Sync: Refresh Status"
+      },
+      {
+        "id": "mutagen-sync-status.flush",
+        "title": "Mutagen Sync: Flush Now"
+      }
+    ]
+  }
+}

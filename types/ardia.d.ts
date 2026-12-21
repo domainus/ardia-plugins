@@ -1,0 +1,149 @@
+// Ambient module declarations for Ardia Browser Manifest v3 plugin host APIs
+
+declare module "ardia/ui" {
+  export interface StateSetter<T> {
+    (next: T | ((prev: T) => T)): void;
+  }
+  export interface RefObject<T> {
+    current: T;
+  }
+  export interface ViewContext<_P = Record<string, unknown>> {
+    useState<T>(initial: T | (() => T)): [T, StateSetter<T>];
+    useRef<T>(initial: T): RefObject<T>;
+  }
+}
+
+declare module "ardia/widgets" {
+  export function Icon(props: {
+    name: string;
+    size?: number;
+    color?: string;
+  }): unknown;
+  export function NativeSlot(props?: { name?: string }): unknown;
+}
+
+declare module "ardia/fs" {
+  export interface FsPaths {
+    dataDir: string;
+    configDir?: string;
+    downloadsDir?: string;
+  }
+  export interface EventStream<T> {
+    on(handler: (event: T) => void): () => void;
+  }
+  export function paths(): FsPaths;
+  export function readText(path: string): Promise<string>;
+  export function writeText(path: string, content: string): Promise<void>;
+  export function exists(path: string): Promise<boolean>;
+  export function rename(from: string, to: string): Promise<void>;
+  export function watch(path: string): Promise<number>;
+  export function unwatch(id: number): Promise<void>;
+  export const changed: EventStream<{ id: number; kind: string }>;
+}
+
+declare module "ardia/tabs" {
+  export interface TabInfo {
+    id: string;
+    windowId: string;
+    url: string;
+    title: string;
+    profile: string;
+    active: boolean;
+    pinned: boolean;
+    groupId: string | null;
+    private: boolean;
+    discarded?: boolean;
+    asleep?: boolean;
+    unloaded?: boolean;
+    lastActiveAt: number;
+  }
+  export interface EventStream<T> {
+    on(handler: (event: T) => void): () => void;
+  }
+  export function list(): TabInfo[];
+  export function active(): TabInfo | null;
+  export const opened: EventStream<TabInfo>;
+  export const updated: EventStream<Partial<TabInfo>>;
+  export const closed: EventStream<{ id?: string } | string>;
+  export const activeChanged: EventStream<TabInfo | null>;
+}
+
+declare module "ardia/browser" {
+  export function call(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  export function methods(): Promise<string[]>;
+}
+
+declare module "ardia/net" {
+  export interface FetchOptions {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }
+  export interface FetchResponse {
+    status: number;
+    headers?: Record<string, string>;
+    body?: string;
+  }
+  export function fetch(url: string, options?: FetchOptions): Promise<FetchResponse>;
+}
+
+declare module "ardia/chrome" {
+  export interface EventStream<T> {
+    on(handler: (event: T) => void): () => void;
+  }
+  export const command: EventStream<{ command: string }>;
+  export function notify(title: string, body: string): Promise<void>;
+  export function actions(): string[];
+  export function bindAction(
+    event: string,
+    commandId: string | null,
+    mode?: "observe" | "replace",
+  ): Promise<boolean>;
+}
+
+declare module "ardia/shortcuts" {
+  export interface EventStream<T> {
+    on(handler: (event: T) => void): () => void;
+  }
+  export const fired: EventStream<{ command: string }>;
+}
+
+declare module "ardia/storage" {
+  export function get(key: string): Promise<unknown>;
+  export function set(key: string, value: unknown): Promise<void>;
+  export function remove(key: string): Promise<void>;
+  export function keys(): Promise<string[]>;
+}
+
+declare module "ardia/process" {
+  export interface EventStream<T> {
+    on(handler: (event: T) => void): () => void;
+  }
+  export function spawn(
+    bin: string,
+    args: string[],
+    options?: Record<string, unknown>,
+  ): Promise<{ id: number }>;
+  export const output: EventStream<{
+    id: number;
+    stream: "stdout" | "stderr";
+    data: string;
+  }>;
+  export const exit: EventStream<{
+    id: number;
+    code: number | null;
+    signal: number | null;
+  }>;
+}
+
+declare namespace JSX {
+  interface IntrinsicElements {
+    div: {
+      class?: string;
+      onClick?: () => void;
+      children?: unknown;
+      key?: string | number;
+    };
+  }
+}

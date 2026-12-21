@@ -1,0 +1,56 @@
+{
+  "manifest": 3,
+  "id": "topic-tidy-tabs",
+  "name": "Topic Tidy Tabs",
+  "version": "1.6.0",
+  "description": "Groups loose unpinned tabs by semantic topic using a tiny local LLM + page content snippets, hooking Ardia's native Tidy button with auto-tidy, English/original language mode, and one-step undo.",
+  "main": "src/main.ts",
+  "capabilities": {
+    "tabs": true,
+    "browser": true,
+    "cdp": true,
+    "net": true,
+    "chrome": true,
+    "uiOverrides": true,
+    "shortcuts": true,
+    "storage": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "topic-tidy-tabs.run",
+        "title": "Topic Tidy Tabs: Group Loose Tabs by Topic"
+      },
+      {
+        "id": "topic-tidy-tabs.undo",
+        "title": "Topic Tidy Tabs: Undo Last Tidy"
+      },
+      {
+        "id": "topic-tidy-tabs.toggle-auto",
+        "title": "Topic Tidy Tabs: Toggle Auto-Tidy"
+      },
+      {
+        "id": "topic-tidy-tabs.toggle-llm",
+        "title": "Topic Tidy Tabs: Toggle Tiny LLM Grouping"
+      },
+      {
+        "id": "topic-tidy-tabs.toggle-content",
+        "title": "Topic Tidy Tabs: Toggle Page Content Reading"
+      },
+      {
+        "id": "topic-tidy-tabs.toggle-language",
+        "title": "Topic Tidy Tabs: Toggle Language (English / Original)"
+      }
+    ],
+    "shortcuts": [
+      {
+        "command": "topic-tidy-tabs.run",
+        "keys": "mod-alt-t"
+      },
+      {
+        "command": "topic-tidy-tabs.undo",
+        "keys": "mod-alt-u"
+      }
+    ]
+  }
+}

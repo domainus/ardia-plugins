@@ -1,0 +1,52 @@
+{
+  "manifest": 3,
+  "id": "tidy-downloads",
+  "name": "Tidy Downloads",
+  "version": "1.3.0",
+  "description": "Automatically renames generic or messy finished downloads using a tiny local LLM + page content context, English/original language mode, instant heuristic fallback, and one-step undo.",
+  "main": "src/main.ts",
+  "capabilities": {
+    "fs": true,
+    "tabs": true,
+    "browser": true,
+    "cdp": true,
+    "net": true,
+    "chrome": true,
+    "shortcuts": true,
+    "storage": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "tidy-downloads.run",
+        "title": "Tidy Downloads: Clean Recent Downloads"
+      },
+      {
+        "id": "tidy-downloads.undo",
+        "title": "Tidy Downloads: Undo Last Rename"
+      },
+      {
+        "id": "tidy-downloads.toggle",
+        "title": "Tidy Downloads: Toggle Auto-Rename"
+      },
+      {
+        "id": "tidy-downloads.toggle-llm",
+        "title": "Tidy Downloads: Toggle Tiny LLM Naming"
+      },
+      {
+        "id": "tidy-downloads.toggle-content",
+        "title": "Tidy Downloads: Toggle Page Content Context"
+      },
+      {
+        "id": "tidy-downloads.toggle-language",
+        "title": "Tidy Downloads: Toggle Language (English / Original)"
+      }
+    ],
+    "shortcuts": [
+      {
+        "command": "tidy-downloads.run",
+        "keys": "mod-alt-d"
+      }
+    ]
+  }
+}

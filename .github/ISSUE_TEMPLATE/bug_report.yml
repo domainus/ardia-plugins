@@ -1,0 +1,29 @@
+name: Bug Report
+description: Report a bug in one of the Ardia plugins
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: Plugin
+      options:
+        - tidy-downloads
+        - topic-tidy-tabs
+        - mutagen-sync-status
+        - install.sh / tooling
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS & Ardia Version
+      placeholder: "e.g. macOS 15 / Bazzite Linux, Ardia 0.2.53-nightly.3"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Steps to reproduce, expected behavior, and actual behavior.
+    validations:
+      required: true
