@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.11.1] - 2026-12-21
+### Fixed
+- **`ai-smart-rename` (`v1.4.1`):**
+  - Reads folders from `workspace` (preserving Ardia's real `label` for auto-named groups like `YouTube` instead of showing `Untitled Folder`), skips auto-named groups in `Clean Folders`, passes `window` fallback on `group.update`, and surfaces exact Ardia error messages if an `apply` op is rejected.
+
 ## [v1.12.1] - 2026-12-21
 ### Fixed
 - **`live-sports-scores` (`v1.5.1`):**

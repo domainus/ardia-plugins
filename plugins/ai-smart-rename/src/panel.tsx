@@ -109,17 +109,24 @@ function renderListItems(snap: PanelSnapshot, filter: FilterKind) {
         </div>
       );
     }
-    return snap.folders.map((folder) => (
-      <RenameRow
-        key={folder.id}
-        icon="folder"
-        title={folder.name || "Untitled Folder"}
-        subtitle={`${folder.tabs.length} tab${folder.tabs.length === 1 ? "" : "s"}${folder.pinned ? " · Pinned" : ""}`}
-        busy={snap.busyId === folder.id}
-        disabled={anyBusy}
-        onRename={() => void runExclusive(() => renameFolderById(folder.id, true))}
-      />
-    ));
+    return snap.folders.map((folder) => {
+      const tags = [
+        `${folder.tabs.length} tab${folder.tabs.length === 1 ? "" : "s"}`,
+        ...(folder.pinned ? ["Pinned"] : []),
+        ...(folder.autoNamed ? ["Auto"] : []),
+      ];
+      return (
+        <RenameRow
+          key={folder.id}
+          icon="folder"
+          title={folder.label || folder.name || "Untitled Folder"}
+          subtitle={tags.join(" · ")}
+          busy={snap.busyId === folder.id}
+          disabled={anyBusy}
+          onRename={() => void runExclusive(() => renameFolderById(folder.id, true))}
+        />
+      );
+    });
   }
 
   const list = filter === "pinned" ? snap.pinnedTabs : snap.openTabs;

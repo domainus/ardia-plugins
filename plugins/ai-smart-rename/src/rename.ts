@@ -19,7 +19,10 @@ export type SiteTab = {
 export type FolderTarget = {
   kind: "group" | "tileFolder";
   id: string;
+  windowId?: string;
   name: string;
+  label: string;
+  autoNamed?: boolean;
   pinned?: boolean;
   tabs: SiteTab[];
 };
@@ -281,6 +284,94 @@ export function suggestHeuristicSiteName(tab: SiteTab): string | null {
 
   const host = hostOf(tab.url).split(".")[0] || "";
   return host.length >= 2 ? titleCase(host) : null;
+}
+
+export function shouldCleanFolder(folder: FolderTarget, languageMode: LanguageMode): boolean {
+  if (folder.autoNamed) return false;
+  const shown = (folder.label || folder.name || "").trim();
+  if (isGenericFolderName(shown)) return true;
+  return languageMode === "english" && hasNonAscii(shown);
+}
+
+type WorkspaceNode = {
+  type?: string;
+  id?: string;
+  name?: string;
+  label?: string;
+  title?: string;
+  url?: string;
+  active?: boolean;
+  pinned?: boolean;
+  items?: WorkspaceNode[];
+};
+
+function collectTabsFromNode(node: WorkspaceNode, out: SiteTab[]): void {
+  for (const child of node.items || []) {
+    if (child.type === "group") {
+      collectTabsFromNode(child, out);
+    } else if (child.id) {
+      out.push({
+        id: child.id,
+        url: child.url || "",
+        title: child.title || child.label || "",
+        active: Boolean(child.active),
+        pinned: Boolean(child.pinned),
+      });
+    }
+  }
+}
+
+function walkWorkspaceGroups(
+  nodes: WorkspaceNode[] | undefined,
+  windowId: string | undefined,
+  byId: Map<string, SiteTab>,
+  out: FolderTarget[],
+): void {
+  if (!Array.isArray(nodes)) return;
+  for (const node of nodes) {
+    if (node.type !== "group" || !node.id) continue;
+    const rawTabs: SiteTab[] = [];
+    collectTabsFromNode(node, rawTabs);
+    const tabs = rawTabs.map((t) => byId.get(t.id) ?? t);
+    if (tabs.length > 0) {
+      const name = (node.name || "").trim();
+      const label = (node.label || name || "").trim();
+      out.push({
+        kind: "group",
+        id: node.id,
+        windowId,
+        name,
+        label,
+        autoNamed: !name && Boolean(label),
+        pinned: Boolean(node.pinned),
+        tabs,
+      });
+    }
+    walkWorkspaceGroups(node.items, windowId, byId, out);
+  }
+}
+
+export function extractWorkspaceFolders(
+  workspace: unknown,
+  allTabs: SiteTab[],
+  targetWindow?: string,
+): FolderTarget[] {
+  const windows =
+    workspace && typeof workspace === "object"
+      ? (workspace as { windows?: Array<{ id?: string; spaces?: Array<{ pinned?: WorkspaceNode[]; tabs?: WorkspaceNode[] }> }> }).windows
+      : null;
+  if (!Array.isArray(windows)) return [];
+
+  const byId = new Map(allTabs.map((t) => [t.id, t]));
+  const out: FolderTarget[] = [];
+  for (const win of windows) {
+    if (targetWindow && win.id && win.id !== targetWindow) continue;
+    for (const space of win.spaces || []) {
+      walkWorkspaceGroups(space.pinned, win.id, byId, out);
+      walkWorkspaceGroups(space.tabs, win.id, byId, out);
+    }
+  }
+  return out;
 }
 
 export function extractTargetId(

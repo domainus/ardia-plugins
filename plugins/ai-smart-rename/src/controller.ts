@@ -14,10 +14,11 @@ import {
   buildFolderRenamePayload,
   buildSiteRenamePayload,
   extractSnapshotSnippet,
+  extractWorkspaceFolders,
   hasNonAscii,
-  isGenericFolderName,
   isMessySiteTitle,
   parseRenameResponse,
+  shouldCleanFolder,
   suggestHeuristicFolderName,
   suggestHeuristicSiteName,
 } from "./rename";
@@ -283,39 +284,80 @@ async function queryLlm(
   return null;
 }
 
-async function applyTabRename(tabId: string, title: string): Promise<boolean> {
+type ApplyOutcome = { ok: boolean; error?: string };
+
+function formatApplyError(reply: unknown): string {
+  const obj = reply as { error?: { message?: string } | string } | null;
+  if (!obj?.error) return "Ardia rejected the rename operation.";
+  return typeof obj.error === "string"
+    ? obj.error
+    : obj.error.message || "Ardia rejected the rename operation.";
+}
+
+async function applyTabRename(tabId: string, title: string): Promise<ApplyOutcome> {
   try {
     const reply = (await call("apply", {
       ops: [{ op: "tab.rename", tab: tabId, title }],
-    })) as { ok?: boolean };
-    return Boolean(reply && reply.ok !== false);
-  } catch {
-    return false;
+    })) as { ok?: boolean; error?: { message?: string } };
+    return reply && reply.ok !== false ? { ok: true } : { ok: false, error: formatApplyError(reply) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
-async function applyGroupRename(groupId: string, name: string): Promise<boolean> {
-  try {
-    const reply = (await call("apply", {
-      ops: [{ op: "group.update", group: groupId, name }],
-    })) as { ok?: boolean };
-    return Boolean(reply && reply.ok !== false);
-  } catch {
-    return false;
+async function applyGroupRename(
+  groupId: string,
+  name: string,
+  windowId?: string,
+): Promise<ApplyOutcome> {
+  const attempts: Array<Record<string, unknown>> = [
+    { op: "group.update", group: groupId, name },
+  ];
+  if (windowId) {
+    attempts.push({ op: "group.update", group: groupId, name, window: windowId });
   }
-}
 
-async function applyTileFolderRename(folderId: string, name: string): Promise<boolean> {
-  for (const params of [
-    { id: folderId, name },
-    { folder: folderId, name },
-  ]) {
+  let lastError = "Ardia rejected group.update.";
+  for (const op of attempts) {
     try {
-      await call("pins.renameFolder", params);
-      return true;
-    } catch {}
+      const reply = (await call("apply", { ops: [op] })) as {
+        ok?: boolean;
+        error?: { message?: string };
+      };
+      if (reply && reply.ok !== false) return { ok: true };
+      lastError = formatApplyError(reply);
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
   }
-  return false;
+  return { ok: false, error: lastError };
+}
+
+async function applyTileFolderRename(
+  folderId: string,
+  name: string,
+  windowId?: string,
+): Promise<ApplyOutcome> {
+  const params: Record<string, unknown> = { folder: folderId, name };
+  if (windowId) params.window = windowId;
+  try {
+    await call("pins.renameFolder", params);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function fetchWorkspaceFolders(
+  allTabs: SiteTab[],
+  targetWindow?: string,
+): Promise<FolderTarget[]> {
+  try {
+    const ws = await call("workspace", {});
+    return extractWorkspaceFolders(ws, allTabs, targetWindow);
+  } catch {
+    return [];
+  }
 }
 
 async function fetchTabGroups(): Promise<RawTabGroup[]> {
@@ -346,10 +388,14 @@ function groupTargetsFromRaw(
     if (targetWindow && g.windowId && g.windowId !== targetWindow) continue;
     const tabs: SiteTab[] = (g.tabs || []).map((t) => byId.get(t.id) ?? t);
     if (tabs.length === 0) continue;
+    const title = (g.title || "").trim();
     targets.push({
       kind: "group",
       id: g.id,
-      name: (g.title || "").trim(),
+      windowId: g.windowId,
+      name: title,
+      label: title,
+      autoNamed: false,
       pinned: Boolean(g.pinned),
       tabs,
     });
@@ -367,10 +413,15 @@ function tileFolderTargetsFromRaw(
     if (targetWindow && f.window && f.window !== targetWindow) continue;
     const tabs = (f.tabs || []).map((id) => byId.get(id)).filter((t): t is SiteTab => Boolean(t));
     if (tabs.length === 0) continue;
+    const name = (f.name || "").trim();
+    const label = (f.label || name).trim();
     targets.push({
       kind: "tileFolder",
       id: f.id,
-      name: (f.name || f.label || "").trim(),
+      windowId: f.window,
+      name,
+      label,
+      autoNamed: !name && Boolean(label),
       pinned: true,
       tabs,
     });
@@ -378,33 +429,34 @@ function tileFolderTargetsFromRaw(
   return targets;
 }
 
-function toFolderTargets(
-  groups: RawTabGroup[],
-  tileFolders: RawTileFolder[],
+async function loadFolderTargets(
   allTabs: SiteTab[],
   targetWindow?: string,
-): FolderTarget[] {
+): Promise<FolderTarget[]> {
+  const [wsFolders, tileFolders] = await Promise.all([
+    fetchWorkspaceFolders(allTabs, targetWindow),
+    fetchTileFolders(),
+  ]);
   const byId = new Map(allTabs.map((t) => [t.id, t]));
-  return [
-    ...groupTargetsFromRaw(groups, byId, targetWindow),
-    ...tileFolderTargetsFromRaw(tileFolders, byId, targetWindow),
-  ];
+  const tiles = tileFolderTargetsFromRaw(tileFolders, byId, targetWindow);
+  if (wsFolders.length > 0) return [...wsFolders, ...tiles];
+
+  const groups = await fetchTabGroups();
+  return [...groupTargetsFromRaw(groups, byId, targetWindow), ...tiles];
 }
 
 export async function refreshPanelData(lastMessage?: string | null): Promise<void> {
   const current = activeTab() as unknown as SiteTab | null;
   const allTabs = listTabs() as unknown as SiteTab[];
-  const [groups, tileFolders, languageMode, iconSlot, history] = await Promise.all([
-    fetchTabGroups(),
-    fetchTileFolders(),
+  const winId = current?.windowId;
+  const [folders, languageMode, iconSlot, history] = await Promise.all([
+    loadFolderTargets(allTabs, winId),
     getLanguageMode(),
     getIconSlot(),
     readHistory(),
   ]);
 
-  const winId = current?.windowId;
   const winTabs = allTabs.filter((t) => !t.private && (!winId || t.windowId === winId));
-  const folders = toFolderTargets(groups, tileFolders, allTabs, winId);
   const pinnedTabs = winTabs.filter((t) => Boolean(t.pinned));
   const openTabs = winTabs.filter((t) => !t.pinned);
 
@@ -516,9 +568,9 @@ export async function renameTabById(targetTabId?: string | null, quiet = false):
       return;
     }
 
-    const ok = await applyTabRename(tab.id, name);
-    if (!ok) {
-      await reportOutcome("AI Smart Rename", "Could not rename that tab.", quiet);
+    const res = await applyTabRename(tab.id, name);
+    if (!res.ok) {
+      await reportOutcome("AI Smart Rename", `Rename failed: ${res.error || "unknown error"}`, quiet);
       return;
     }
 
@@ -545,19 +597,23 @@ function matchFolderTarget(
   );
 }
 
+function applyFolderTargetRename(target: FolderTarget, name: string): Promise<ApplyOutcome> {
+  return target.kind === "group"
+    ? applyGroupRename(target.id, name, target.windowId)
+    : applyTileFolderRename(target.id, name, target.windowId);
+}
+
 export async function renameFolderById(
   targetFolderId?: string | null,
   quiet = false,
 ): Promise<void> {
   const current = activeTab() as unknown as SiteTab | null;
-  const [groups, tileFolders, cfg] = await Promise.all([
-    fetchTabGroups(),
-    fetchTileFolders(),
-    loadLlmConfig(),
-  ]);
   const allTabs = listTabs() as unknown as SiteTab[];
   const windowFilter = targetFolderId ? undefined : current?.windowId;
-  const folders = toFolderTargets(groups, tileFolders, allTabs, windowFilter);
+  const [folders, cfg] = await Promise.all([
+    loadFolderTargets(allTabs, windowFilter),
+    loadLlmConfig(),
+  ]);
   const target = matchFolderTarget(folders, targetFolderId, current);
 
   if (!target) {
@@ -573,22 +629,16 @@ export async function renameFolderById(
       return;
     }
 
-    const ok =
-      target.kind === "group"
-        ? await applyGroupRename(target.id, name)
-        : await applyTileFolderRename(target.id, name);
-    if (!ok) {
-      await reportOutcome("AI Smart Rename", "Could not rename this folder.", quiet);
+    const res = await applyFolderTargetRename(target, name);
+    if (!res.ok) {
+      await reportOutcome("AI Smart Rename", `Rename failed: ${res.error ?? "rejected"}`, quiet);
       return;
     }
 
     await pushUndoBatch([{ kind: target.kind, id: target.id, from: target.name, to: name }]);
     const tag = usedAi ? " (AI)" : "";
-    await reportOutcome(
-      `AI Smart Rename${tag}`,
-      `${target.name || "Untitled Folder"} → ${name}`,
-      quiet,
-    );
+    const oldLabel = target.label || target.name || "Folder";
+    await reportOutcome(`AI Smart Rename${tag}`, `${oldLabel} → ${name}`, quiet);
   } finally {
     patchPanel({ busyId: null });
   }
@@ -605,20 +655,24 @@ async function mapBatched<T, R>(items: T[], fn: (item: T) => Promise<R>): Promis
 
 async function applyFolderRenames(
   resolved: Array<{ folder: FolderTarget; name: string | null; usedAi: boolean }>,
-): Promise<{ undoItems: RenameUndoEntry[]; aiCount: number }> {
+): Promise<{ undoItems: RenameUndoEntry[]; aiCount: number; lastError: string | null }> {
   const undoItems: RenameUndoEntry[] = [];
   let aiCount = 0;
+  let lastError: string | null = null;
   for (const { folder, name, usedAi } of resolved) {
     if (!name || name === folder.name) continue;
-    const ok =
+    const res =
       folder.kind === "group"
-        ? await applyGroupRename(folder.id, name)
-        : await applyTileFolderRename(folder.id, name);
-    if (!ok) continue;
+        ? await applyGroupRename(folder.id, name, folder.windowId)
+        : await applyTileFolderRename(folder.id, name, folder.windowId);
+    if (!res.ok) {
+      lastError = res.error ?? lastError;
+      continue;
+    }
     undoItems.push({ kind: folder.kind, id: folder.id, from: folder.name, to: name });
     if (usedAi) aiCount++;
   }
-  return { undoItems, aiCount };
+  return { undoItems, aiCount, lastError };
 }
 
 export async function cleanAllFolders(quiet = false): Promise<void> {
@@ -626,17 +680,12 @@ export async function cleanAllFolders(quiet = false): Promise<void> {
   try {
     const current = activeTab() as unknown as SiteTab | null;
     const allTabs = listTabs() as unknown as SiteTab[];
-    const [groups, tileFolders, cfg] = await Promise.all([
-      fetchTabGroups(),
-      fetchTileFolders(),
+    const [allFolders, cfg] = await Promise.all([
+      loadFolderTargets(allTabs, current?.windowId),
       loadLlmConfig(),
     ]);
 
-    const folders = toFolderTargets(groups, tileFolders, allTabs, current?.windowId).filter(
-      (f) =>
-        isGenericFolderName(f.name) ||
-        (cfg.languageMode === "english" && hasNonAscii(f.name)),
-    );
+    const folders = allFolders.filter((f) => shouldCleanFolder(f, cfg.languageMode));
     if (folders.length === 0) {
       await reportOutcome("AI Smart Rename", "All folders already have clean names.", quiet);
       return;
@@ -646,14 +695,16 @@ export async function cleanAllFolders(quiet = false): Promise<void> {
       folder,
       ...(await resolveFolderName(folder, cfg)),
     }));
-    const { undoItems, aiCount } = await applyFolderRenames(resolved);
+    const { undoItems, aiCount, lastError } = await applyFolderRenames(resolved);
 
     await pushUndoBatch(undoItems);
     const tag = aiCount > 0 ? " (AI)" : "";
     const msg =
       undoItems.length > 0
         ? `Renamed ${undoItems.length} folder${undoItems.length === 1 ? "" : "s"}: ${undoItems.map((u) => u.to).join(", ")}`
-        : "No folder names needed changes.";
+        : lastError
+          ? `Rename failed: ${lastError}`
+          : "No folder names needed changes.";
     await reportOutcome(`AI Smart Rename${tag}`, msg, quiet);
   } finally {
     patchPanel({ batchBusy: false });
@@ -688,7 +739,7 @@ export async function cleanAllPinnedSites(quiet = false): Promise<void> {
     let aiCount = 0;
     for (const { tab, name, usedAi } of resolved) {
       if (!name || name === tab.title) continue;
-      if (!(await applyTabRename(tab.id, name))) continue;
+      if (!(await applyTabRename(tab.id, name)).ok) continue;
       undoItems.push({ kind: "tab", id: tab.id, from: tab.title || "", to: name });
       if (usedAi) aiCount++;
     }
@@ -715,13 +766,13 @@ export async function undoLastRename(quiet = false): Promise<void> {
   const batch = history.pop()!;
   let restored = 0;
   for (const item of batch.items) {
-    const ok =
+    const res =
       item.kind === "tab"
         ? await applyTabRename(item.id, item.from)
         : item.kind === "group"
           ? await applyGroupRename(item.id, item.from)
           : await applyTileFolderRename(item.id, item.from);
-    if (ok) restored++;
+    if (res.ok) restored++;
   }
 
   await set(HISTORY_KEY, history);

@@ -4,10 +4,12 @@ import {
   buildSiteRenamePayload,
   extractSnapshotSnippet,
   extractTargetId,
+  extractWorkspaceFolders,
   isGenericFolderName,
   isMessySiteTitle,
   parseRenameResponse,
   sanitizeDisplayName,
+  shouldCleanFolder,
   suggestHeuristicFolderName,
   suggestHeuristicSiteName,
 } from "../plugins/ai-smart-rename/src/rename";
@@ -73,6 +75,7 @@ describe("ai-smart-rename", () => {
         kind: "group",
         id: "g1",
         name: "New Folder",
+        label: "New Folder",
         tabs: [
           tab,
           { id: "t2", url: "https://bun.sh/docs", title: "Bun Documentation" },
@@ -115,5 +118,45 @@ describe("ai-smart-rename", () => {
     expect(extractTargetId({ groupId: "grp-7" }, "group")).toBe("grp-7");
     expect(extractTargetId({ folderId: "fld-3" }, "group")).toBe("fld-3");
     expect(extractTargetId({}, "tab")).toBeNull();
+  });
+
+  test("extracts workspace folders with real labels and skips auto-named folders in batch clean", () => {
+    const ws = {
+      windows: [
+        {
+          id: "w-1",
+          spaces: [
+            {
+              pinned: [],
+              tabs: [
+                {
+                  type: "group",
+                  id: "g-yt",
+                  name: "",
+                  label: "YouTube",
+                  pinned: false,
+                  items: [{ type: "tab", id: "t1", url: "https://youtube.com/watch?v=1", title: "Video 1" }],
+                },
+                {
+                  type: "group",
+                  id: "g-jp",
+                  name: "オトナ向け | 電子書籍ストア BOOK WALKER",
+                  label: "オトナ向け | 電子書籍ストア BOOK WALKER",
+                  pinned: false,
+                  items: [{ type: "tab", id: "t2", url: "https://r18.bookwalker.jp/", title: "BOOK WALKER" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const folders = extractWorkspaceFolders(ws, [], "w-1");
+    expect(folders.length).toBe(2);
+    expect(folders[0].label).toBe("YouTube");
+    expect(folders[0].autoNamed).toBe(true);
+    expect(shouldCleanFolder(folders[0], "original")).toBe(false);
+    expect(shouldCleanFolder(folders[0], "english")).toBe(false);
+    expect(shouldCleanFolder(folders[1], "original")).toBe(true);
   });
 });
