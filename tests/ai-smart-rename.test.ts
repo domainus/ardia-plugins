@@ -3,6 +3,7 @@ import {
   buildFolderRenamePayload,
   buildSiteRenamePayload,
   extractSnapshotSnippet,
+  extractTargetId,
   isGenericFolderName,
   isMessySiteTitle,
   parseRenameResponse,
@@ -106,5 +107,13 @@ describe("ai-smart-rename", () => {
         { id: "2", url: "https://justonecookbook.com/ramen", title: "Homemade Ramen Broth" },
       ]),
     ).toContain("Ramen");
+  });
+
+  test("extracts target tab or group ID from context menu slot props", () => {
+    expect(extractTargetId({ tabId: "tab-42" }, "tab")).toBe("tab-42");
+    expect(extractTargetId({ tab: { id: "tab-99" } }, "tab")).toBe("tab-99");
+    expect(extractTargetId({ groupId: "grp-7" }, "group")).toBe("grp-7");
+    expect(extractTargetId({ folderId: "fld-3" }, "group")).toBe("fld-3");
+    expect(extractTargetId({}, "tab")).toBeNull();
   });
 });

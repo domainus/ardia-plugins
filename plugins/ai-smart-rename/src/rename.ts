@@ -283,6 +283,20 @@ export function suggestHeuristicSiteName(tab: SiteTab): string | null {
   return host.length >= 2 ? titleCase(host) : null;
 }
 
+export function extractTargetId(
+  props: Record<string, unknown> | undefined,
+  kind: "tab" | "group",
+): string | null {
+  if (!props || typeof props !== "object") return null;
+  const keys = kind === "tab" ? ["tabId", "id", "key"] : ["groupId", "folderId", "id", "key"];
+  for (const k of keys) {
+    const val = props[k];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  const nested = props[kind] as { id?: unknown } | undefined;
+  return nested && typeof nested.id === "string" && nested.id.trim() ? nested.id.trim() : null;
+}
+
 export function suggestHeuristicFolderName(tabs: SiteTab[]): string | null {
   if (tabs.length === 0) return null;
   const counts = new Map<string, number>();

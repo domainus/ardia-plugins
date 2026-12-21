@@ -1,8 +1,9 @@
-# AI Smart Rename (`v1.0.0`)
+# AI Smart Rename (`v1.1.0`)
 
-Intelligently renames tabs, pinned sites, tab groups, pinned folders, and Top Apps tile folders into crisp, scannable sidebar names using your local tiny LLM (`Qwen3.5-2B` via `http://127.0.0.1:18434/v1/chat/completions`) and live page content excerpts — with instant offline heuristics and a 30-step undo stack.
+Intelligently renames tabs, pinned sites, tab groups, pinned folders, and Top Apps tile folders right from the **right-click context menu** (`menus.tab` & `menus.group`), keyboard shortcuts, or Command Bar using your local tiny LLM (`Qwen3.5-2B` via `http://127.0.0.1:18434/v1/chat/completions`) and live page content excerpts — with instant offline heuristics and a 30-step undo stack.
 
 ## Features
+- **Right-Click Context Menu Integration:** Adds **✦ AI Smart Rename** to tab right-click menus (`menus.tab`) and **✦ AI Smart Rename Folder** to folder/group right-click menus (`menus.group`).
 - **Rename Current Tab / Site (`Mod+Alt+R`):** Turns noisy page titles (`(14) Pull requests · oven-sh/bun · GitHub`) into crisp sidebar names (`Bun PRs`) using URL, title, and page content.
 - **Rename Current Folder / Group (`Mod+Alt+G`):** Synthesizes a 1–3 word category label for the active tab's tab group, pinned folder, or Top Apps tile folder based on all tabs inside it.
 - **Batch Cleanup:** Clean all generic/unnamed folders & groups or verbose pinned sites in the current window in parallel batches.
