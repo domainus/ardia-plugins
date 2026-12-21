@@ -129,18 +129,20 @@ function SideScorePill(props: {
   const logoEl = props.logoData ? <img src={props.logoData} class="size-[14px] shrink-0" /> : null;
   const possEl = <PossessionDot active={props.hasPossession} isRedZone={props.isRedZone} />;
   const hostEl = props.isHost ? (
-    <div class="flex flex-row items-center opacity-60 shrink-0">
+    <div class="flex flex-row items-center opacity-50 shrink-0">
       <Icon name="house.fill" size={8} color="muted" />
     </div>
   ) : null;
 
   if (props.reverse) {
     return (
-      <div class="flex flex-row items-center gap-1 min-w-0">
+      <div class="flex flex-row items-center gap-1.5 min-w-0">
         {scoreEl}
         {possEl}
-        {hostEl}
-        <div class={abbrClass}>{props.abbr}</div>
+        <div class="flex flex-row items-center gap-1 min-w-0">
+          {hostEl}
+          <div class={abbrClass}>{props.abbr}</div>
+        </div>
         {logoEl}
       </div>
     );
@@ -320,16 +322,14 @@ function HoverUtilityButtons(props: {
 function resolveCardHeaderMeta(
   game: GameSummary,
   clockNowMs: number,
-  hovered: boolean,
-): { isLive: boolean; statusLabel: string; statusClass: string; venueHint: string } {
+): { isLive: boolean; statusLabel: string; statusClass: string } {
   const isLive = game.phase === "live";
   const liveText = formatLiveStatusText(game, clockNowMs);
   const statusLabel = isLive && game.situation?.isRedZone ? `RZ · ${liveText}` : liveText;
   const statusClass = isLive
-    ? "text-[10px] leading-[12px] font-semibold text-danger whitespace-nowrap shrink-0"
-    : "text-[10px] leading-[12px] text-muted whitespace-nowrap shrink-0";
-  const venueHint = hovered ? "" : (game.venue?.city || game.venue?.name || "");
-  return { isLive, statusLabel, statusClass, venueHint };
+    ? "text-[10px] leading-[12px] font-semibold text-danger text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
+    : "text-[10px] leading-[12px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0";
+  return { isLive, statusLabel, statusClass };
 }
 
 function CardSlideContent(props: {
@@ -347,11 +347,7 @@ function CardSlideContent(props: {
   onStep?: (dir: -1 | 1) => void;
 }) {
   const { game, activeIdx, total, clockNowMs, logoCache, scoreFlashes, hovered, interactive } = props;
-  const { isLive, statusLabel, statusClass, venueHint } = resolveCardHeaderMeta(
-    game,
-    clockNowMs,
-    hovered,
-  );
+  const { isLive, statusLabel, statusClass } = resolveCardHeaderMeta(game, clockNowMs);
   const openHandler = interactive ? props.onOpenScoreboard : undefined;
   const cursorCls = interactive ? " cursor-pointer" : "";
 
@@ -372,11 +368,6 @@ function CardSlideContent(props: {
             {game.leagueLabel}
           </div>
           <div class={statusClass}>{statusLabel}</div>
-          {venueHint ? (
-            <div class="text-[9px] leading-[12px] text-muted opacity-75 text-ellipsis whitespace-nowrap overflow-hidden min-w-0 flex-1">
-              {`· ${venueHint}`}
-            </div>
-          ) : null}
         </div>
 
         <div class="flex flex-row items-center gap-1 shrink-0">

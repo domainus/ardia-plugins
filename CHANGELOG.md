@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.25.1] - 2026-12-21
+### Fixed
+- **`live-sports-scores` (`v1.11.1`):**
+  - Uncluttered the compact sidebar Live Activity card: removed the truncated city suffix (`· Kansa...`) from the top status row so the clock/start time and pager have generous breathing room, and matched the home side's logo-to-abbreviation spacing (`gap-1.5`) symmetrically with the away side while keeping the lighter `house.fill` host indicator cleanly grouped with the hosting team (full stadium + city venue strip stays in the spacious scoreboard side panel).
+
 ## [v1.25.0] - 2026-12-21
 ### Added
 - **`live-sports-scores` (`v1.11.0`):**
