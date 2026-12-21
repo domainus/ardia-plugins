@@ -632,6 +632,87 @@ async function mapBatched<T, R>(items: T[], fn: (item: T) => Promise<R>): Promis
   return results;
 }
 
+type TabRenameChange = { tab: SiteTab; name: string; usedAi: boolean };
+
+async function applyTabRenamesBatch(
+  changes: TabRenameChange[],
+): Promise<{ undoItems: RenameUndoEntry[]; aiCount: number; lastError: string | null }> {
+  if (changes.length === 0) return { undoItems: [], aiCount: 0, lastError: null };
+
+  const ops = changes.map((c) => ({ op: "tab.rename", tab: c.tab.id, title: c.name }));
+  const batchRes = await callArdiaApply(ops);
+  if (batchRes.ok) {
+    return {
+      undoItems: changes.map((c) => ({ kind: "tab", id: c.tab.id, from: c.tab.title || "", to: c.name })),
+      aiCount: changes.filter((c) => c.usedAi).length,
+      lastError: null,
+    };
+  }
+
+  const undoItems: RenameUndoEntry[] = [];
+  let aiCount = 0;
+  let lastError: string | null = batchRes.error ?? null;
+  for (const c of changes) {
+    const res = await applyTabRename(c.tab.id, c.name);
+    if (!res.ok) {
+      lastError = res.error ?? lastError;
+      continue;
+    }
+    undoItems.push({ kind: "tab", id: c.tab.id, from: c.tab.title || "", to: c.name });
+    if (c.usedAi) aiCount++;
+  }
+  return { undoItems, aiCount, lastError };
+}
+
+export async function renameTabsInFolder(
+  targetFolderId?: string | null,
+  quiet = false,
+): Promise<void> {
+  const current = activeTab() as unknown as SiteTab | null;
+  const allTabs = listTabs() as unknown as SiteTab[];
+  const windowFilter = targetFolderId ? undefined : current?.windowId;
+  const [folders, cfg] = await Promise.all([
+    loadFolderTargets(allTabs, windowFilter),
+    loadLlmConfig(),
+  ]);
+  const target = matchFolderTarget(folders, targetFolderId, current);
+  if (!target) {
+    await reportOutcome("AI Smart Rename", "No folder or tab group found.", quiet);
+    return;
+  }
+
+  const eligible = target.tabs.filter((t) => !t.private).slice(0, 24);
+  if (eligible.length === 0) {
+    await reportOutcome("AI Smart Rename", "No renameable tabs in this folder.", quiet);
+    return;
+  }
+
+  patchPanel({ busyId: `${target.id}:tabs` });
+  try {
+    const resolved = await mapBatched(eligible, async (tab) => ({
+      tab,
+      ...(await resolveSiteName(tab, cfg)),
+    }));
+    const changes = resolved.filter(
+      (r): r is TabRenameChange => Boolean(r.name && r.name !== r.tab.title),
+    );
+    const { undoItems, aiCount, lastError } = await applyTabRenamesBatch(changes);
+    await pushUndoBatch(undoItems);
+
+    const folderLabel = target.label || target.name || "folder";
+    const tag = aiCount > 0 ? " (AI)" : "";
+    const msg =
+      undoItems.length > 0
+        ? `Renamed ${undoItems.length}/${eligible.length} tab${undoItems.length === 1 ? "" : "s"} in ${folderLabel}.`
+        : lastError
+          ? `Rename failed: ${lastError}`
+          : `All tabs in ${folderLabel} already look clean.`;
+    await reportOutcome(`AI Smart Rename${tag}`, msg, quiet);
+  } finally {
+    patchPanel({ busyId: null });
+  }
+}
+
 async function applyFolderRenames(
   resolved: Array<{ folder: FolderTarget; name: string | null; usedAi: boolean }>,
 ): Promise<{ undoItems: RenameUndoEntry[]; aiCount: number; lastError: string | null }> {
@@ -713,26 +794,59 @@ export async function cleanAllPinnedSites(quiet = false): Promise<void> {
       tab,
       ...(await resolveSiteName(tab, cfg)),
     }));
-
-    const undoItems: RenameUndoEntry[] = [];
-    let aiCount = 0;
-    for (const { tab, name, usedAi } of resolved) {
-      if (!name || name === tab.title) continue;
-      if (!(await applyTabRename(tab.id, name)).ok) continue;
-      undoItems.push({ kind: "tab", id: tab.id, from: tab.title || "", to: name });
-      if (usedAi) aiCount++;
-    }
+    const changes = resolved.filter(
+      (r): r is TabRenameChange => Boolean(r.name && r.name !== r.tab.title),
+    );
+    const { undoItems, aiCount, lastError } = await applyTabRenamesBatch(changes);
 
     await pushUndoBatch(undoItems);
     const tag = aiCount > 0 ? " (AI)" : "";
     const msg =
       undoItems.length > 0
         ? `Renamed ${undoItems.length} pinned site${undoItems.length === 1 ? "" : "s"}.`
-        : "No pinned site names needed changes.";
+        : lastError
+          ? `Rename failed: ${lastError}`
+          : "No pinned site names needed changes.";
     await reportOutcome(`AI Smart Rename${tag}`, msg, quiet);
   } finally {
     patchPanel({ batchBusy: false });
   }
+}
+
+async function restoreSingleUndoItem(item: RenameUndoEntry): Promise<boolean> {
+  const res =
+    item.kind === "tab"
+      ? await applyTabRename(item.id, item.from)
+      : item.kind === "group"
+        ? await applyGroupRename(item.id, item.from)
+        : await applyTileFolderRename(item.id, item.from);
+  return res.ok;
+}
+
+async function restoreUndoItems(items: RenameUndoEntry[]): Promise<number> {
+  const cliItems = items.filter((i) => i.kind !== "tileFolder");
+  const tileItems = items.filter((i) => i.kind === "tileFolder");
+  let restored = 0;
+
+  if (cliItems.length > 0) {
+    const ops = cliItems.map((i) =>
+      i.kind === "tab"
+        ? { op: "tab.rename", tab: i.id, title: i.from }
+        : { op: "group.update", group: i.id, name: i.from },
+    );
+    const batch = await callArdiaApply(ops);
+    if (batch.ok) {
+      restored += cliItems.length;
+    } else {
+      for (const item of cliItems) {
+        if (await restoreSingleUndoItem(item)) restored++;
+      }
+    }
+  }
+  for (const item of tileItems) {
+    if (await restoreSingleUndoItem(item)) restored++;
+  }
+  return restored;
 }
 
 export async function undoLastRename(quiet = false): Promise<void> {
@@ -743,16 +857,7 @@ export async function undoLastRename(quiet = false): Promise<void> {
   }
 
   const batch = history.pop()!;
-  let restored = 0;
-  for (const item of batch.items) {
-    const res =
-      item.kind === "tab"
-        ? await applyTabRename(item.id, item.from)
-        : item.kind === "group"
-          ? await applyGroupRename(item.id, item.from)
-          : await applyTileFolderRename(item.id, item.from);
-    if (res.ok) restored++;
-  }
+  const restored = await restoreUndoItems(batch.items);
 
   await set(HISTORY_KEY, history);
   const msg =

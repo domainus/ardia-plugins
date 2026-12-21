@@ -8,6 +8,7 @@ import {
   refreshPanelData,
   renameFolderById,
   renameTabById,
+  renameTabsInFolder,
   runExclusive,
   subscribePanel,
   toggleLanguage,
@@ -99,6 +100,59 @@ function RenameRow(props: {
   );
 }
 
+function FolderCard(props: {
+  title: string;
+  subtitle: string;
+  tabCount: number;
+  folderBusy: boolean;
+  tabsBusy: boolean;
+  disabled: boolean;
+  onRenameFolder: () => void;
+  onRenameTabs: () => void;
+}) {
+  const btnCls = props.disabled
+    ? "opacity-45 cursor-default"
+    : "hover:bg-surface-hover cursor-pointer";
+  const tabsLabel = props.tabsBusy
+    ? "Renaming…"
+    : `Rename ${props.tabCount} Tab${props.tabCount === 1 ? "" : "s"}`;
+  return (
+    <div class="flex flex-col gap-1.5 px-2.5 py-2 rounded-[10px] bg-background border border-border">
+      <div class="flex flex-row items-center justify-between gap-2 min-w-0">
+        <div class="flex flex-row items-center gap-2 min-w-0 flex-1">
+          <Icon name="folder" size={13} color="muted" />
+          <div class="text-xs font-medium text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
+            {props.title}
+          </div>
+        </div>
+        <div class="text-[10px] text-muted whitespace-nowrap shrink-0">{props.subtitle}</div>
+      </div>
+      <div class="flex flex-row items-center gap-1.5">
+        <div
+          class={`flex-1 flex flex-row items-center justify-center gap-1 px-2 py-1 rounded-[7px] bg-surface border border-border ${btnCls}`}
+          onClick={() => {
+            if (!props.disabled) props.onRenameFolder();
+          }}
+        >
+          <Icon name="sparkles" size={11} color={props.folderBusy ? "accent" : "foreground"} />
+          <div class="text-[11px] font-medium text-foreground whitespace-nowrap">
+            {props.folderBusy ? "Renaming…" : "Rename Folder"}
+          </div>
+        </div>
+        <div
+          class={`flex-1 flex flex-row items-center justify-center gap-1 px-2 py-1 rounded-[7px] bg-surface border border-border ${btnCls}`}
+          onClick={() => {
+            if (!props.disabled) props.onRenameTabs();
+          }}
+        >
+          <Icon name="sparkles" size={11} color={props.tabsBusy ? "accent" : "foreground"} />
+          <div class="text-[11px] font-medium text-foreground whitespace-nowrap">{tabsLabel}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function renderListItems(snap: PanelSnapshot, filter: FilterKind) {
   const anyBusy = snap.batchBusy || snap.busyId !== null;
   if (filter === "folders") {
@@ -116,14 +170,16 @@ function renderListItems(snap: PanelSnapshot, filter: FilterKind) {
         ...(folder.autoNamed ? ["Auto"] : []),
       ];
       return (
-        <RenameRow
+        <FolderCard
           key={folder.id}
-          icon="folder"
           title={folder.label || folder.name || "Untitled Folder"}
           subtitle={tags.join(" · ")}
-          busy={snap.busyId === folder.id}
+          tabCount={folder.tabs.length}
+          folderBusy={snap.busyId === folder.id}
+          tabsBusy={snap.busyId === `${folder.id}:tabs`}
           disabled={anyBusy}
-          onRename={() => void runExclusive(() => renameFolderById(folder.id, true))}
+          onRenameFolder={() => void runExclusive(() => renameFolderById(folder.id, true))}
+          onRenameTabs={() => void runExclusive(() => renameTabsInFolder(folder.id, true))}
         />
       );
     });
