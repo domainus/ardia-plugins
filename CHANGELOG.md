@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.24.0] - 2026-12-21
+### Added & Fixed
+- **`live-sports-scores` (`v1.10.0`):**
+  - **Fixed background updates dying on dock close:** Ardia's QuickJS runtime attaches any `setTimeout`/`setInterval` created synchronously during a view's `dispatch` to that view's `subs` teardown set, so closing the scoreboard dock (`releaseView`) was cancelling the global `pollTimer`. Detached all store-level timers (`pollTimer`, `clockTimer`, `autoCycleTimer`, `wakeTimer`, `flashTimer`) via a microtask (`current === null`), added `Cache-Control: no-cache` on ESPN fetches, tightened adaptive polling (**10s** live card/dock, **30s** background live or within 15 min of kickoff), and upgraded the 15s heartbeat into a self-healing polling watchdog.
+  - **Real-time live game clock:** Added a 1-second detached ticker for visible live games (sidebar Live Card and Today scoreboard) with countdown (`M:SS · Period`) and soccer count-up (`MM'`) interpolation capped at 12s drift, automatic freeze on timeouts/halftime/stoppages when consecutive ESPN polls report identical clocks, and brief swipe-pause immunity so back-and-forth gestures stay glitch-free.
+
 ## [v1.23.1] - 2026-12-21
 ### Fixed
 - **`live-sports-scores` (`v1.9.2`):**

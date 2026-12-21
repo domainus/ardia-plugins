@@ -1,5 +1,6 @@
 import type { ViewContext } from "ardia/ui";
 import { Animated, Icon } from "ardia/widgets";
+import { formatLiveStatusText } from "./espn";
 import {
   beginDragSwipe,
   consumeWheelGesture,
@@ -301,6 +302,7 @@ function CardSlideContent(props: {
   game: GameSummary;
   activeIdx: number;
   total: number;
+  clockNowMs: number;
   logoCache: Record<string, string>;
   scoreFlashes: Record<string, number>;
   hovered: boolean;
@@ -310,10 +312,11 @@ function CardSlideContent(props: {
   onOpenScoreboard?: () => void;
   onStep?: (dir: -1 | 1) => void;
 }) {
-  const { game, activeIdx, total, logoCache, scoreFlashes, hovered, interactive } = props;
+  const { game, activeIdx, total, clockNowMs, logoCache, scoreFlashes, hovered, interactive } = props;
   const isLive = game.phase === "live";
+  const liveText = formatLiveStatusText(game, clockNowMs);
   const statusLabel =
-    isLive && game.situation?.isRedZone ? `RZ · ${game.statusText}` : game.statusText;
+    isLive && game.situation?.isRedZone ? `RZ · ${liveText}` : liveText;
 
   return (
     <div class="w-full h-full flex flex-col justify-center gap-[2px] px-2.5">
@@ -417,10 +420,11 @@ function computeActiveMotion(
 
 function OutgoingSlide(props: {
   trans: CardTransition | null;
+  clockNowMs: number;
   logoCache: Record<string, string>;
   scoreFlashes: Record<string, number>;
 }) {
-  const { trans, logoCache, scoreFlashes } = props;
+  const { trans, clockNowMs, logoCache, scoreFlashes } = props;
   if (!trans) return null;
   const x = trans.phase === "start" ? trans.fromX : -trans.direction * SLIDE_EXIT_PX;
   const opacity = trans.phase === "start" ? 1 : 0;
@@ -438,6 +442,7 @@ function OutgoingSlide(props: {
         game={trans.prevGame}
         activeIdx={trans.prevIdx}
         total={trans.prevTotal}
+        clockNowMs={clockNowMs}
         logoCache={logoCache}
         scoreFlashes={scoreFlashes}
         hovered={false}
@@ -599,6 +604,7 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
       >
         <OutgoingSlide
           trans={trans}
+          clockNowMs={snap.clockNowMs}
           logoCache={snap.logoCache}
           scoreFlashes={snap.scoreFlashes}
         />
@@ -619,6 +625,7 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
             game={current}
             activeIdx={activeIdx}
             total={games.length}
+            clockNowMs={snap.clockNowMs}
             logoCache={snap.logoCache}
             scoreFlashes={snap.scoreFlashes}
             hovered={hovered}

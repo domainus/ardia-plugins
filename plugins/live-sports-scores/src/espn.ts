@@ -1,6 +1,7 @@
 import { LEAGUE_BY_ID, normalizeTeamKey, teamKey } from "./leagues";
 import type {
   DateSlate,
+  GameClockInfo,
   GamePhase,
   GameSituation,
   GameSummary,
@@ -12,10 +13,18 @@ import type {
 
 const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports";
 
-export const POLL_LIVE_MS = 25_000;
+export const POLL_LIVE_MS = 10_000;
+export const POLL_LIVE_BG_MS = 30_000;
+export const POLL_IMMINENT_MS = 30_000;
 export const POLL_OPEN_IDLE_MS = 60_000;
 export const POLL_PRE_BG_MS = 300_000;
 export const POLL_IDLE_BG_MS = 900_000;
+
+const IMMINENT_WINDOW_MS = 15 * 60_000;
+const MAX_CLOCK_INTERP_SEC = 12;
+const SOCCER_LEAGUES = new Set<LeagueId>(["epl", "ucl", "mls"]);
+const COUNTDOWN_LEAGUES = new Set<LeagueId>(["nfl", "cfb", "nba", "cbb", "nhl"]);
+const STOPPED_STATUS_RE = /\b(halftime|half|end of|final|delayed|postponed|suspended|intermission|overtime break)\b/i;
 
 const SPECIAL_PREGAME_RE = /\b(tbd|postponed|ppd|canceled|cancelled|suspended|delayed|rain)\b/i;
 
@@ -62,6 +71,7 @@ interface RawEspnSituation {
 
 interface RawEspnCompetition {
   status?: {
+    clock?: number;
     displayClock?: string;
     period?: number;
     type?: {
@@ -285,6 +295,131 @@ function parseStatusInfo(
   return { phase, text: raw.replace(" - ", " · ") };
 }
 
+function ordinalPeriod(period: number): string {
+  if (period === 1) return "1st";
+  if (period === 2) return "2nd";
+  if (period === 3) return "3rd";
+  if (period === 4) return "4th";
+  if (period === 5) return "OT";
+  return `${period - 4}OT`;
+}
+
+function parseSoccerSeconds(comp: RawEspnCompetition, statusText: string): number | null {
+  const display = readString(comp.status?.displayClock) || statusText;
+  const match = /\b(\d{1,3})'(?!\+)/.exec(display);
+  const displayMin = match ? Number(match[1]) : 0;
+  const rawClock = comp.status?.clock;
+  const clockSec =
+    typeof rawClock === "number" && Number.isFinite(rawClock) && rawClock > 0
+      ? Math.floor(rawClock)
+      : 0;
+  const anchored = Math.max(clockSec, displayMin * 60);
+  return anchored > 0 ? anchored : null;
+}
+
+function parseCountdownSeconds(comp: RawEspnCompetition, statusText: string): number | null {
+  const rawClock = comp.status?.clock;
+  if (typeof rawClock === "number" && Number.isFinite(rawClock) && rawClock > 0) {
+    return Math.floor(rawClock);
+  }
+  const source = readString(comp.status?.displayClock) || statusText;
+  const mmss = /\b(\d{1,2}):(\d{2})\b/.exec(source);
+  if (mmss) {
+    const secs = Number(mmss[1]) * 60 + Number(mmss[2]);
+    return secs > 0 ? secs : null;
+  }
+  const subMin = /\b(\d{1,2})\.\d+\b/.exec(source);
+  if (subMin) {
+    const secs = Number(subMin[1]);
+    return secs > 0 ? secs : null;
+  }
+  return null;
+}
+
+function extractPeriodLabel(comp: RawEspnCompetition, statusText: string): string {
+  const stripped = statusText
+    .replace(/\b\d{1,2}:\d{2}(?:\.\d+)?\b/g, "")
+    .replace(/\b\d{1,2}\.\d+\b/g, "")
+    .replace(/^[\s·-]+|[\s·-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (stripped) return stripped;
+  const period = comp.status?.period;
+  if (typeof period === "number" && Number.isFinite(period) && period > 0) {
+    return ordinalPeriod(Math.floor(period));
+  }
+  return "";
+}
+
+function parseGameClock(
+  league: LeagueId,
+  comp: RawEspnCompetition,
+  phase: GamePhase,
+  statusText: string,
+  fetchedAtMs: number,
+): GameClockInfo | null {
+  if (phase !== "live" || STOPPED_STATUS_RE.test(statusText)) return null;
+  const isSoccer = SOCCER_LEAGUES.has(league);
+  if (!isSoccer && !COUNTDOWN_LEAGUES.has(league)) return null;
+  if (isSoccer && statusText.includes("+")) return null;
+  const seconds = isSoccer
+    ? parseSoccerSeconds(comp, statusText)
+    : parseCountdownSeconds(comp, statusText);
+  if (seconds === null || seconds <= 0) return null;
+  return {
+    seconds,
+    direction: isSoccer ? "up" : "down",
+    periodLabel: isSoccer ? "" : extractPeriodLabel(comp, statusText),
+    fetchedAtMs,
+    running: true,
+  };
+}
+
+function formatCountdownClock(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = String(clamped % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+export function reconcileLiveClocks(
+  prevGames: readonly GameSummary[],
+  nextGames: readonly GameSummary[],
+  nowMs = Date.now(),
+): GameSummary[] {
+  const prevById = new Map(prevGames.map((g) => [g.id, g]));
+  return nextGames.map((game) => {
+    const nextClock = game.clock;
+    if (game.phase !== "live" || !nextClock) return game;
+    const prevClock = prevById.get(game.id)?.clock;
+    const unchanged =
+      prevClock !== undefined &&
+      prevClock !== null &&
+      prevClock.seconds === nextClock.seconds &&
+      prevClock.periodLabel === nextClock.periodLabel;
+    return {
+      ...game,
+      clock: { ...nextClock, fetchedAtMs: nowMs, running: !unchanged },
+    };
+  });
+}
+
+export function formatLiveStatusText(game: GameSummary, nowMs: number): string {
+  const clock = game.clock;
+  if (game.phase !== "live" || !clock || !clock.running) {
+    return game.statusText;
+  }
+  const rawElapsed = Math.floor((nowMs - clock.fetchedAtMs) / 1000);
+  const elapsed = Math.min(MAX_CLOCK_INTERP_SEC, Math.max(0, rawElapsed));
+  if (clock.direction === "up") {
+    const mins = Math.floor((clock.seconds + elapsed) / 60);
+    return `${mins}'`;
+  }
+  const nextSecs = Math.max(0, clock.seconds - elapsed);
+  const formatted = formatCountdownClock(nextSecs);
+  return clock.periodLabel ? `${formatted} · ${clock.periodLabel}` : formatted;
+}
+
 function parseStartTime(dateText: string | undefined): number {
   const parsed = dateText ? Date.parse(dateText) : Number.NaN;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
@@ -353,7 +488,11 @@ function extractSituation(
   return { possessionId, situation: { summary, lastPlay, isRedZone } };
 }
 
-function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | null {
+function parseSingleEvent(
+  league: LeagueId,
+  raw: RawEspnEvent,
+  fetchedAtMs: number,
+): GameSummary | null {
   if (!raw || typeof raw !== "object" || !readString(raw.id)) return null;
   const comp = pickCompetition(raw);
   if (!comp) return null;
@@ -364,6 +503,7 @@ function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | nu
   const startTimeMs = parseStartTime(raw.date);
   const status = parseStatusInfo(comp, startTimeMs);
   const { possessionId, situation } = extractSituation(comp, status.phase);
+  const clock = parseGameClock(league, comp, status.phase, status.text, fetchedAtMs);
 
   const summary: GameSummary = {
     id: `${league}:${readString(raw.id)}`,
@@ -381,12 +521,14 @@ function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | nu
     startTimeMs,
   };
   if (situation) summary.situation = situation;
+  if (clock) summary.clock = clock;
   return summary;
 }
 
 export function parseEspnScoreboardStrict(
   league: LeagueId,
   jsonText: string,
+  fetchedAtMs = Date.now(),
 ): ScoreboardParseResult {
   let parsed: unknown;
   try {
@@ -403,14 +545,18 @@ export function parseEspnScoreboardStrict(
   }
   const out: GameSummary[] = [];
   for (const event of (events as RawEspnEvent[] | undefined) ?? []) {
-    const summary = parseSingleEvent(league, event);
+    const summary = parseSingleEvent(league, event, fetchedAtMs);
     if (summary) out.push(summary);
   }
   return { ok: true, games: out };
 }
 
-export function parseEspnScoreboard(league: LeagueId, jsonText: string): GameSummary[] {
-  return parseEspnScoreboardStrict(league, jsonText).games;
+export function parseEspnScoreboard(
+  league: LeagueId,
+  jsonText: string,
+  fetchedAtMs = Date.now(),
+): GameSummary[] {
+  return parseEspnScoreboardStrict(league, jsonText, fetchedAtMs).games;
 }
 
 export function buildFavoriteSet(favorites: readonly string[]): Set<string> {
@@ -492,16 +638,26 @@ export function selectActiveLiveCardGames(
   return [...manual, ...autoFav].slice(0, 8);
 }
 
+function hasImminentGame(games: readonly GameSummary[], nowMs: number): boolean {
+  return games.some((g) => {
+    if (g.phase !== "pre" || g.startTimeMs <= 0) return false;
+    const delta = g.startTimeMs - nowMs;
+    return delta <= IMMINENT_WINDOW_MS && delta >= -IMMINENT_WINDOW_MS;
+  });
+}
+
 export function computePollDelayMs(
   games: readonly GameSummary[],
   uiVisible: boolean,
   hasLiveCardGame: boolean,
+  nowMs = Date.now(),
 ): number {
   const anyLive = games.some((g) => g.phase === "live");
   if (anyLive && (uiVisible || hasLiveCardGame)) return POLL_LIVE_MS;
+  if (anyLive) return POLL_LIVE_BG_MS;
+  if (hasImminentGame(games, nowMs)) return POLL_IMMINENT_MS;
   if (uiVisible) return POLL_OPEN_IDLE_MS;
-  const anyUpcoming = games.some((g) => g.phase === "pre");
-  if (anyLive || anyUpcoming) return POLL_PRE_BG_MS;
+  if (games.some((g) => g.phase === "pre")) return POLL_PRE_BG_MS;
   return POLL_IDLE_BG_MS;
 }
 

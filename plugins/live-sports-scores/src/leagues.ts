@@ -51,6 +51,14 @@ export interface GameSituation {
   isRedZone: boolean;
 }
 
+export interface GameClockInfo {
+  seconds: number;
+  direction: "down" | "up";
+  periodLabel: string;
+  fetchedAtMs: number;
+  running: boolean;
+}
+
 export interface GameSummary {
   id: string;
   league: LeagueId;
@@ -66,6 +74,7 @@ export interface GameSummary {
   url: string | null;
   startTimeMs: number;
   situation?: GameSituation | null;
+  clock?: GameClockInfo | null;
 }
 
 export interface SportsPrefs {

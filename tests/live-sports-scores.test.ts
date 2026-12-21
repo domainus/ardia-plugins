@@ -4,6 +4,8 @@ import { join, resolve } from "path";
 import ts from "typescript";
 import {
   POLL_IDLE_BG_MS,
+  POLL_IMMINENT_MS,
+  POLL_LIVE_BG_MS,
   POLL_LIVE_MS,
   POLL_OPEN_IDLE_MS,
   POLL_PRE_BG_MS,
@@ -13,10 +15,12 @@ import {
   detectScoreNotifications,
   filterTeams,
   formatEspnDateParam,
+  formatLiveStatusText,
   normalizeHexColor,
   parseEspnScoreboard,
   parseEspnScoreboardStrict,
   parseEspnTeams,
+  reconcileLiveClocks,
   scoreboardUrl,
   selectActiveLiveCardGames,
   sortGames,
@@ -241,14 +245,129 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     expect(manualOnly.map((g) => g.id)).toEqual(["nba:4017002"]);
   });
 
-  test("computes adaptive polling intervals based on live games and visibility", () => {
+  test("computes adaptive polling intervals based on live games, imminent kickoffs, and visibility", () => {
     const games = parseEspnScoreboard("nba", SAMPLE_NBA_JSON);
-    expect(computePollDelayMs(games, true, false)).toBe(POLL_LIVE_MS);
-    expect(computePollDelayMs(games, false, true)).toBe(POLL_LIVE_MS);
-    expect(computePollDelayMs([games[1]], true, false)).toBe(POLL_OPEN_IDLE_MS);
-    expect(computePollDelayMs([games[1]], false, false)).toBe(POLL_PRE_BG_MS);
+    const farBeforeStart = Date.parse("2026-12-21T20:00:00Z");
+    const tenMinBeforeStart = Date.parse("2026-12-22T00:50:00Z");
+    expect(computePollDelayMs(games, true, false, farBeforeStart)).toBe(POLL_LIVE_MS);
+    expect(computePollDelayMs(games, false, true, farBeforeStart)).toBe(POLL_LIVE_MS);
+    expect(computePollDelayMs(games, false, false, farBeforeStart)).toBe(POLL_LIVE_BG_MS);
+    expect(computePollDelayMs([games[1]], false, false, tenMinBeforeStart)).toBe(POLL_IMMINENT_MS);
+    expect(computePollDelayMs([games[1]], true, false, farBeforeStart)).toBe(POLL_OPEN_IDLE_MS);
+    expect(computePollDelayMs([games[1]], false, false, farBeforeStart)).toBe(POLL_PRE_BG_MS);
     const f1 = parseEspnScoreboard("f1", SAMPLE_F1_JSON);
-    expect(computePollDelayMs(f1, false, false)).toBe(POLL_IDLE_BG_MS);
+    expect(computePollDelayMs(f1, false, false, farBeforeStart)).toBe(POLL_IDLE_BG_MS);
+  });
+
+  test("interpolates live game clocks smoothly, caps drift, and freezes stopped clocks", () => {
+    const t0 = 1_700_000_000_000;
+    const cfbJson = JSON.stringify({
+      events: [
+        {
+          id: "9001",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "WMU @ TXST",
+          competitions: [
+            {
+              status: {
+                clock: 277.0,
+                displayClock: "4:37",
+                period: 2,
+                type: { state: "in", shortDetail: "4:37 - 2nd" },
+              },
+              competitors: [
+                { homeAway: "away", score: "7", team: { abbreviation: "WMU", shortDisplayName: "W Michigan" } },
+                { homeAway: "home", score: "30", team: { abbreviation: "TXST", shortDisplayName: "Texas St" } },
+              ],
+            },
+          ],
+        },
+        {
+          id: "9002",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "A @ B",
+          competitions: [
+            {
+              status: {
+                clock: 0,
+                displayClock: "0:00",
+                period: 2,
+                type: { state: "in", shortDetail: "Halftime" },
+              },
+              competitors: [
+                { homeAway: "away", score: "10", team: { abbreviation: "A", shortDisplayName: "A" } },
+                { homeAway: "home", score: "10", team: { abbreviation: "B", shortDisplayName: "B" } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const poll1 = parseEspnScoreboard("cfb", cfbJson, t0);
+    expect(poll1[0].clock?.running).toBe(true);
+    expect(poll1[0].clock?.seconds).toBe(277);
+    expect(formatLiveStatusText(poll1[0], t0)).toBe("4:37 · 2nd");
+    expect(formatLiveStatusText(poll1[0], t0 + 5_000)).toBe("4:32 · 2nd");
+    // Capped at 12s max interpolation so clock never drifts wildly during network stalls
+    expect(formatLiveStatusText(poll1[0], t0 + 30_000)).toBe("4:25 · 2nd");
+    // Halftime has no running clock
+    expect(poll1[1].clock).toBeUndefined();
+    expect(formatLiveStatusText(poll1[1], t0 + 5_000)).toBe("Halftime");
+
+    // Consecutive poll with identical clock freezes clock (timeout / review / stoppage)
+    const poll2Stopped = reconcileLiveClocks(poll1, parseEspnScoreboard("cfb", cfbJson, t0 + 10_000), t0 + 10_000);
+    expect(poll2Stopped[0].clock?.running).toBe(false);
+    expect(formatLiveStatusText(poll2Stopped[0], t0 + 18_000)).toBe("4:37 · 2nd");
+
+    // Next poll with moved clock resumes real-time ticking
+    const movedJson = cfbJson.replace('"clock":277', '"clock":262').replace("4:37 - 2nd", "4:22 - 2nd");
+    const poll3Resumed = reconcileLiveClocks(poll2Stopped, parseEspnScoreboard("cfb", movedJson, t0 + 20_000), t0 + 20_000);
+    expect(poll3Resumed[0].clock?.running).toBe(true);
+    expect(formatLiveStatusText(poll3Resumed[0], t0 + 24_000)).toBe("4:18 · 2nd");
+
+    // Floor at 0:00 when clock reaches zero
+    const nearZeroJson = cfbJson.replace('"clock":277', '"clock":3').replace("4:37 - 2nd", "0:03 - 2nd");
+    const nearZero = parseEspnScoreboard("cfb", nearZeroJson, t0);
+    expect(formatLiveStatusText(nearZero[0], t0 + 10_000)).toBe("0:00 · 2nd");
+
+    // Soccer counts up and leaves stoppage time untouched
+    const eplJson = JSON.stringify({
+      events: [
+        {
+          id: "9100",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "ARS @ LIV",
+          competitions: [
+            {
+              status: { clock: 2575, displayClock: "42'", period: 1, type: { state: "in", shortDetail: "42'" } },
+              competitors: [
+                { homeAway: "away", score: "1", team: { abbreviation: "ARS", shortDisplayName: "Arsenal" } },
+                { homeAway: "home", score: "1", team: { abbreviation: "LIV", shortDisplayName: "Liverpool" } },
+              ],
+            },
+          ],
+        },
+        {
+          id: "9101",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "MCI @ CHE",
+          competitions: [
+            {
+              status: { clock: 5520, displayClock: "90'+2'", period: 2, type: { state: "in", shortDetail: "90'+2'" } },
+              competitors: [
+                { homeAway: "away", score: "2", team: { abbreviation: "MCI", shortDisplayName: "Man City" } },
+                { homeAway: "home", score: "2", team: { abbreviation: "CHE", shortDisplayName: "Chelsea" } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const epl = parseEspnScoreboard("epl", eplJson, t0);
+    expect(formatLiveStatusText(epl[0], t0)).toBe("42'");
+    expect(formatLiveStatusText(epl[0], t0 + 6_000)).toBe("43'");
+    expect(epl[1].clock).toBeUndefined();
+    expect(formatLiveStatusText(epl[1], t0 + 10_000)).toBe("90'+2'");
   });
 
   test("detects favorite-team kickoff and final transitions without duplicate noise", () => {

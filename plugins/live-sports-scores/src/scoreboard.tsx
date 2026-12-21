@@ -1,5 +1,5 @@
 import { Animated, Icon } from "ardia/widgets";
-import { buildFavoriteSet, isFavoriteGame } from "./espn";
+import { buildFavoriteSet, formatLiveStatusText, isFavoriteGame } from "./espn";
 import { LEAGUE_BY_ID, teamKey } from "./leagues";
 import type {
   DateSlate,
@@ -230,6 +230,7 @@ function LiveSituationStrip(props: { situation: GameSituation | null | undefined
 
 function GameCardHeader(props: {
   game: GameSummary;
+  clockNowMs: number;
   showPin: boolean;
   pinned: boolean;
   onTogglePin: () => void;
@@ -237,6 +238,7 @@ function GameCardHeader(props: {
 }) {
   const { game } = props;
   const isLive = game.phase === "live";
+  const statusText = formatLiveStatusText(game, props.clockNowMs);
   return (
     <div class="flex flex-row items-center justify-between gap-2">
       <div class="flex flex-row items-center gap-1.5 min-w-0 flex-1">
@@ -251,7 +253,7 @@ function GameCardHeader(props: {
               : "text-[11px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
           }
         >
-          {game.statusText}
+          {statusText}
         </div>
         {game.broadcast ? (
           <div class="max-w-[72px] px-1.5 py-0.5 rounded-[4px] bg-surface-hover border border-border text-[9px] font-medium text-muted text-ellipsis whitespace-nowrap overflow-hidden shrink-0">
@@ -388,6 +390,7 @@ function GameCardBody(props: {
 
 function GameCard(props: {
   game: GameSummary;
+  clockNowMs: number;
   logoCache: Record<string, string>;
   scoreFlashes: Record<string, number>;
   showPin: boolean;
@@ -410,6 +413,7 @@ function GameCard(props: {
     >
       <GameCardHeader
         game={props.game}
+        clockNowMs={props.clockNowMs}
         showPin={props.showPin}
         pinned={props.pinned}
         onTogglePin={props.onTogglePin}
@@ -435,6 +439,7 @@ function PhaseGroup(props: {
   title: string;
   phase: GamePhase;
   games: readonly GameSummary[];
+  clockNowMs: number;
   logoCache: Record<string, string>;
   scoreFlashes: Record<string, number>;
   showPin: boolean;
@@ -465,6 +470,7 @@ function PhaseGroup(props: {
         <GameCard
           key={game.id}
           game={game}
+          clockNowMs={props.clockNowMs}
           logoCache={props.logoCache}
           scoreFlashes={props.scoreFlashes}
           showPin={props.showPin}
@@ -631,6 +637,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               title="LIVE NOW"
               phase="live"
               games={liveGames}
+              clockNowMs={snap.clockNowMs}
               logoCache={snap.logoCache}
               scoreFlashes={snap.scoreFlashes}
               showPin={showPin}
@@ -644,6 +651,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               title="UPCOMING"
               phase="pre"
               games={preGames}
+              clockNowMs={snap.clockNowMs}
               logoCache={snap.logoCache}
               scoreFlashes={snap.scoreFlashes}
               showPin={showPin}
@@ -657,6 +665,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               title="FINAL"
               phase="post"
               games={postGames}
+              clockNowMs={snap.clockNowMs}
               logoCache={snap.logoCache}
               scoreFlashes={snap.scoreFlashes}
               showPin={showPin}
