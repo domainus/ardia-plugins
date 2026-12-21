@@ -21,6 +21,14 @@ import {
   toCompactLogoUrl,
 } from "../plugins/live-sports-scores/src/espn";
 import {
+  beginDragSwipe,
+  consumeWheelSwipe,
+  createSwipeState,
+  endDragSwipe,
+  shouldSuppressClick,
+  stepClampedIndex,
+} from "../plugins/live-sports-scores/src/gesture";
+import {
   DEFAULT_PREFS,
   isValidLeagueId,
   sanitizePrefs,
@@ -438,5 +446,29 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     }
 
     expect(violations).toEqual([]);
+  });
+
+  test("swipe gestures & clamped pager step predictably with inertia cooldown", () => {
+    expect(stepClampedIndex(0, 2, -1)).toBe(0);
+    expect(stepClampedIndex(0, 2, 1)).toBe(1);
+    expect(stepClampedIndex(1, 2, 1)).toBe(1);
+    expect(stepClampedIndex(1, 2, -1)).toBe(0);
+
+    const swipe = createSwipeState();
+    expect(consumeWheelSwipe(swipe, { dx: 0, dy: 40, unit: "pixels" }, 1000)).toBe(0);
+    expect(consumeWheelSwipe(swipe, { dx: -15, dy: 2, unit: "pixels" }, 1020)).toBe(0);
+    expect(consumeWheelSwipe(swipe, { dx: -16, dy: 1, unit: "pixels" }, 1040)).toBe(1);
+    // Inertia during cooldown is ignored
+    expect(consumeWheelSwipe(swipe, { dx: -40, dy: 0, unit: "pixels" }, 1150)).toBe(0);
+    // Swipe right after cooldown goes back
+    expect(consumeWheelSwipe(swipe, { dx: 1, dy: 0, unit: "lines" }, 1500)).toBe(-1);
+
+    beginDragSwipe(swipe, { x: 180, y: 20 });
+    expect(endDragSwipe(swipe, { x: 140, y: 24 }, 2000)).toBe(1);
+    expect(shouldSuppressClick(swipe, 2100)).toBe(true);
+    expect(shouldSuppressClick(swipe, 2300)).toBe(false);
+
+    beginDragSwipe(swipe, { x: 100, y: 20 });
+    expect(endDragSwipe(swipe, { x: 105, y: 60 }, 2400)).toBe(0);
   });
 });

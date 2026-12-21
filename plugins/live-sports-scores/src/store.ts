@@ -14,6 +14,7 @@ import {
 } from "./espn";
 import { DEFAULT_PREFS, LEAGUE_BY_ID, sanitizePrefs } from "./leagues";
 import type { GameSummary, LeagueId, SportsPrefs, TeamOption } from "./leagues";
+import { stepClampedIndex } from "./gesture";
 
 const STORAGE_KEY = "prefs.v1";
 
@@ -588,11 +589,12 @@ export function selectLeagueFilter(league: LeagueId | "all"): void {
 
 export function stepCardIndex(delta: number): void {
   const list = state.liveCardGames;
-  if (list.length <= 1) return;
+  if (list.length <= 1 || delta === 0) return;
   const idx = list.findIndex((g) => g.id === state.activeCardGameId);
   const base = idx === -1 ? 0 : idx;
-  const next = list[(base + delta + list.length) % list.length];
-  setState({ activeCardGameId: next.id });
+  const nextIdx = stepClampedIndex(base, list.length, delta);
+  if (nextIdx === base) return;
+  setState({ activeCardGameId: list[nextIdx].id });
 }
 
 export async function ensureLeagueTeams(

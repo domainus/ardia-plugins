@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.18.0] - 2026-12-21
+### Added
+- **`live-sports-scores` (`v1.7.0`):**
+  - **Swipe gesture for multiple pinned games:** Two-finger trackpad horizontal swipe (`onScroll` with inertia cooldown) and horizontal click-drag swipe (`onMouseDown`/`onMouseUp` with trailing click suppression) across the footer Live Activity card switch cleanly between pinned games.
+  - **Directional `< 1/2 >` pager arrows:** Replaced the single `2/2 >` arrow with clear left/right chevrons (`chevron.left` / `chevron.right`) that clamp at the first/last game and visually dim the unavailable end arrow (`<` dimmed on `1/N`, `>` dimmed on `N/N`).
+
 ## [v1.16.1] - 2026-12-21
 ### Changed
 - **`live-sports-scores` (`v1.6.3`):**

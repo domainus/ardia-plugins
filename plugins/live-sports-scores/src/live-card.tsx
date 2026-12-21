@@ -1,6 +1,14 @@
 import type { ViewContext } from "ardia/ui";
 import { Icon } from "ardia/widgets";
 import {
+  beginDragSwipe,
+  consumeWheelSwipe,
+  createSwipeState,
+  endDragSwipe,
+  shouldSuppressClick,
+} from "./gesture";
+import type { MouseEventPayload, ScrollEventPayload } from "./gesture";
+import {
   getSnapshot,
   openGameInTab,
   stepCardIndex,
@@ -95,9 +103,43 @@ function CompactMatchup(props: {
   );
 }
 
+function CardPager(props: { activeIdx: number; total: number }) {
+  const { activeIdx, total } = props;
+  if (total <= 1) return null;
+  const canPrev = activeIdx > 0;
+  const canNext = activeIdx < total - 1;
+  const prevClass = canPrev
+    ? "flex flex-row items-center justify-center size-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
+    : "flex flex-row items-center justify-center size-[14px] rounded-[4px] opacity-25";
+  const nextClass = canNext
+    ? "flex flex-row items-center justify-center size-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
+    : "flex flex-row items-center justify-center size-[14px] rounded-[4px] opacity-25";
+
+  return (
+    <div class="flex flex-row items-center gap-0.5 shrink-0">
+      <div
+        class={prevClass}
+        onClick={canPrev ? () => stepCardIndex(-1) : undefined}
+      >
+        <Icon name="chevron.left" size={9} color="muted" />
+      </div>
+      <div class="text-[10px] leading-[12px] text-muted whitespace-nowrap shrink-0">
+        {`${activeIdx + 1}/${total}`}
+      </div>
+      <div
+        class={nextClass}
+        onClick={canNext ? () => stepCardIndex(1) : undefined}
+      >
+        <Icon name="chevron.right" size={9} color="muted" />
+      </div>
+    </div>
+  );
+}
+
 export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   const [snap, setSnap] = cx.useState(() => getSnapshot());
   const subRef = cx.useRef(false);
+  const swipeRef = cx.useRef(createSwipeState());
 
   if (!subRef.current) {
     subRef.current = true;
@@ -113,14 +155,41 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   const activeIdx = foundIdx === -1 ? 0 : foundIdx;
   const current = games[activeIdx];
   const isLive = current.phase === "live";
+  const multiGame = games.length > 1;
+
+  const handleCardClick = () => {
+    if (shouldSuppressClick(swipeRef.current, Date.now())) return;
+    togglePopover();
+  };
+
+  const handleScroll = (event?: ScrollEventPayload) => {
+    if (!multiGame) return;
+    const dir = consumeWheelSwipe(swipeRef.current, event, Date.now());
+    if (dir !== 0) stepCardIndex(dir);
+  };
+
+  const handleMouseDown = (event?: MouseEventPayload) => {
+    if (multiGame) beginDragSwipe(swipeRef.current, event);
+  };
+
+  const handleMouseUp = (event?: MouseEventPayload) => {
+    if (!multiGame) return;
+    const dir = endDragSwipe(swipeRef.current, event, Date.now());
+    if (dir !== 0) stepCardIndex(dir);
+  };
 
   return (
     <div class="w-full h-[42px] max-h-[42px] shrink-0 overflow-hidden flex flex-col justify-end pt-[4px]">
-      <div class="w-full h-[38px] shrink-0 overflow-hidden flex flex-col justify-center gap-[2px] px-2.5 rounded-[9px] bg-surface border border-border hover:bg-surface-hover">
+      <div
+        class="w-full h-[38px] shrink-0 overflow-hidden flex flex-col justify-center gap-[2px] px-2.5 rounded-[9px] bg-surface border border-border hover:bg-surface-hover"
+        onScroll={multiGame ? handleScroll : undefined}
+        onMouseDown={multiGame ? handleMouseDown : undefined}
+        onMouseUp={multiGame ? handleMouseUp : undefined}
+      >
         <div class="flex flex-row items-center justify-between gap-1.5 h-[14px] shrink-0 overflow-hidden">
           <div
             class="flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
-            onClick={togglePopover}
+            onClick={handleCardClick}
           >
             <div
               class={
@@ -144,17 +213,7 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
           </div>
 
           <div class="flex flex-row items-center gap-1 shrink-0">
-            {games.length > 1 ? (
-              <div
-                class="flex flex-row items-center gap-0.5 px-1 h-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
-                onClick={() => stepCardIndex(1)}
-              >
-                <div class="text-[10px] leading-[12px] text-muted whitespace-nowrap shrink-0">
-                  {`${activeIdx + 1}/${games.length}`}
-                </div>
-                <Icon name="chevron.right" size={9} color="muted" />
-              </div>
-            ) : null}
+            <CardPager activeIdx={activeIdx} total={games.length} />
             {current.url ? (
               <div
                 class="flex flex-row items-center justify-center size-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
@@ -174,7 +233,7 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
 
         <div
           class="w-full h-[15px] shrink-0 overflow-hidden flex flex-row items-center cursor-pointer"
-          onClick={togglePopover}
+          onClick={handleCardClick}
         >
           <CompactMatchup game={current} logoCache={snap.logoCache} />
         </div>

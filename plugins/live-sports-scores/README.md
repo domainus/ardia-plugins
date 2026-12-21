@@ -1,4 +1,4 @@
-# Live Sports Scores (`v1.6.3`)
+# Live Sports Scores (`v1.7.0`)
 
 Facet-style live sports scores in Ardia Browser's sidebar with a guided first-run onboarding wizard, dynamic placement switching, multi-league coverage, and zero API keys required.
 
@@ -19,7 +19,7 @@ Re-open onboarding anytime via the **gear icon** in the scoreboard header or **C
 ## Everyday Controls
 
 - **Shortcut:** `Mod+Alt+S` (`Cmd+Opt+S` on macOS, `Ctrl+Alt+S` on Linux) toggles the scoreboard.
-- **Pin any game:** Click the pin icon on any matchup to keep it in your Facet-style sidebar Live Activity card (cycle multiple pinned games with `›`).
+- **Pin any game:** Click the pin icon on any matchup to keep it in your Facet-style sidebar Live Activity card (swipe left/right across the card or click `<` / `>` to move between pinned games).
 - **Open Gamecast:** Click any matchup or the external-link icon to open its ESPN Gamecast / box score in a new tab.
 - **Adaptive polling:** Refreshes every **25s** while a live game is visible/pinned, **60s** when the scoreboard is open without live games, **5 min** when games are upcoming in the background, and **15 min** when idle.
 
