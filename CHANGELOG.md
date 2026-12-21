@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.12.1] - 2026-12-21
+### Fixed
+- **`live-sports-scores` (`v1.5.1`):**
+  - Wrapped `<NativeSlot />` inside an explicit `h-[44px] w-full shrink-0` row in `live-card.tsx` so the native Downloads + Space dots row keeps its exact 44px height underneath the Live Activity score card, placing the live score cleanly above the Downloads, Sparkle, Sports, and Sync footer buttons with zero overlap.
+
 ## [v1.12.0] - 2026-12-21
 ### Added & Improved
 - **`live-sports-scores` (`v1.5.0`):**

@@ -106,7 +106,11 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
 
   const games = snap.liveCardGames;
   if (games.length === 0) {
-    return <NativeSlot />;
+    return (
+      <div class="w-full h-[44px] shrink-0">
+        <NativeSlot />
+      </div>
+    );
   }
 
   const foundIdx = games.findIndex((g) => g.id === snap.activeCardGameId);
@@ -179,7 +183,9 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
         </div>
       </div>
 
-      <NativeSlot />
+      <div class="w-full h-[44px] shrink-0">
+        <NativeSlot />
+      </div>
     </div>
   );
 }
