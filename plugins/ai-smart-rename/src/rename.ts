@@ -143,7 +143,7 @@ function joinChunksWithinBudget(chunks: string[], maxChars: number): string {
   return parts.join(" · ").slice(0, maxChars).trim();
 }
 
-export function extractSnapshotSnippet(snapshot: unknown, maxChars = 180): string {
+export function extractSnapshotSnippet(snapshot: unknown, maxChars = 320): string {
   const rawRefs =
     snapshot && typeof snapshot === "object" ? (snapshot as { refs?: unknown }).refs : null;
   if (!Array.isArray(rawRefs) || rawRefs.length === 0) return "";
@@ -166,13 +166,89 @@ export function extractSnapshotSnippet(snapshot: unknown, maxChars = 180): strin
       texts.push(candidate.text);
     }
   }
-  return joinChunksWithinBudget([...headings.slice(0, 3), ...texts], maxChars);
+  return joinChunksWithinBudget([...headings.slice(0, 4), ...texts], maxChars);
 }
 
-function languageRuleFor(mode: LanguageMode): string {
-  return mode === "english"
-    ? "Always translate and write the name in concise English Title Case."
-    : "CRITICAL: Write the name in the EXACT same language and script as the page/tabs (e.g. Japanese -> Japanese, Spanish -> Spanish, English -> English). NEVER translate non-English text into English.";
+const PRIVATE_HOST_RE =
+  /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[::1\])|\.(local|internal|lan|home|selfhosted)$/i;
+
+export function isPublicHttpUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url || "")) return false;
+  const host = hostOf(url);
+  return Boolean(host) && !PRIVATE_HOST_RE.test(host);
+}
+
+function decodeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matchMetaContent(head: string, key: string): string {
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const forward = new RegExp(
+    `<meta[^>]+(?:property|name)=["']${esc}["'][^>]+content=["']([^"']{3,300})["']`,
+    "i",
+  );
+  const reverse = new RegExp(
+    `<meta[^>]+content=["']([^"']{3,300})["'][^>]+(?:property|name)=["']${esc}["']`,
+    "i",
+  );
+  const m = forward.exec(head) || reverse.exec(head);
+  return m ? decodeHtmlEntities(m[1]) : "";
+}
+
+export function extractHtmlMetadataSnippet(html: string, maxChars = 320): string {
+  if (!html || typeof html !== "string") return "";
+  const slice = html.slice(0, 80_000);
+  const h1Match = /<h1[^>]*>([\s\S]{3,300}?)<\/h1>/i.exec(slice);
+  const titleMatch = /<title[^>]*>([\s\S]{3,240}?)<\/title>/i.exec(slice);
+
+  const candidates = [
+    matchMetaContent(slice, "og:title"),
+    h1Match ? decodeHtmlEntities(h1Match[1]) : "",
+    matchMetaContent(slice, "og:description"),
+    matchMetaContent(slice, "description"),
+    titleMatch ? decodeHtmlEntities(titleMatch[1]) : "",
+  ].filter((c) => c.length >= 4 && !CHROME_NOISE_RE.test(c));
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const text of candidates) {
+    const k = text.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    unique.push(text);
+  }
+  return joinChunksWithinBudget(unique, maxChars);
+}
+
+function buildRenameResponseFormat(mode: LanguageMode, maxLen: number): Record<string, unknown> {
+  if (mode !== "english") return { type: "json_object" };
+  return {
+    type: "json_schema",
+    json_schema: {
+      name: "rename_en",
+      strict: true,
+      schema: {
+        type: "object",
+        properties: {
+          name: { type: "string", pattern: `^[A-Za-z0-9 &:+/().'-]{2,${maxLen}}$` },
+        },
+        required: ["name"],
+        additionalProperties: false,
+      },
+    },
+  };
 }
 
 export function buildSiteRenamePayload(
@@ -181,30 +257,40 @@ export function buildSiteRenamePayload(
   options: RenameOptions = {},
 ): Record<string, unknown> {
   const languageMode = options.languageMode ?? "original";
-  const snippet = (options.pageSnippet ?? tab.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 180);
+  const snippet = (options.pageSnippet ?? tab.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 320);
   const host = hostOf(tab.url) || "web";
-  const lines = [
-    `Domain: ${host}`,
-    `URL: ${(tab.url || "").slice(0, 220)}`,
-    `Current title: ${(tab.title || "").slice(0, 140)}`,
-  ];
-  if (snippet) lines.push(`Page excerpt: ${snippet}`);
+  const lines: string[] = [];
+  if (snippet) lines.push(`Page content: ${snippet}`);
+  lines.push(`Page title: ${(tab.title || "").slice(0, 180)}`);
+  lines.push(`Site (secondary context only): ${host}`);
+  if (languageMode === "english") lines.push("Write the short sidebar label in ENGLISH:");
+
+  const systemPrompt =
+    languageMode === "english"
+      ? 'You create short, specific ENGLISH sidebar labels (2-5 words, max 34 chars) for browser tabs.\n' +
+        "- Focus on the SPECIFIC book, product, video, article, repo, or topic shown in the page content/title.\n" +
+        '- NEVER name a specific item/product/article page after just the storefront or domain (NEVER output "R18 Bookwalker", "Bookwalker Store", "Amazon", "YouTube", or "GitHub" when the page is about a specific item).\n' +
+        "- Always translate non-English titles into natural ASCII English Title Case.\n" +
+        "- Strip notification counts like (5), store slogans, and SEO suffixes.\n" +
+        'Examples: "転生したらスライムだった件 1巻 | BOOK WALKER" -> {"name":"Reincarnated as a Slime Vol. 1"}; "(3) Pull requests · oven-sh/bun · GitHub" -> {"name":"Bun Pull Requests"}.\n' +
+        'Output ONLY JSON {"name":"..."}.'
+      : 'You create short, specific sidebar labels (2-5 words, max 34 chars) for browser tabs.\n' +
+        "- Focus on the SPECIFIC book, product, video, article, repo, or topic shown in the page content/title.\n" +
+        '- NEVER name a specific item/product/article page after just the storefront or domain (NEVER output "R18 Bookwalker", "Bookwalker Store", "Amazon", "YouTube", or "GitHub" when the page is about a specific item).\n' +
+        "- CRITICAL: Keep the EXACT same language and script as the page content/title (Japanese -> Japanese, Spanish -> Spanish, English -> English). NEVER translate non-English text into English.\n" +
+        "- Strip notification counts like (5), store slogans, and SEO suffixes.\n" +
+        'Examples: "無職転生 1巻 | 電子書籍ストア BOOK WALKER" -> {"name":"無職転生 1巻"}; "(3) Pull requests · oven-sh/bun · GitHub" -> {"name":"Bun Pull Requests"}.\n' +
+        'Output ONLY JSON {"name":"..."}.';
 
   return {
     model,
     temperature: 0,
-    max_tokens: 28,
+    max_tokens: 40,
     cache_prompt: true,
     chat_template_kwargs: { enable_thinking: false },
-    response_format: { type: "json_object" },
+    response_format: buildRenameResponseFormat(languageMode, 34),
     messages: [
-      {
-        role: "system",
-        content:
-          languageMode === "english"
-            ? `You rename browser tabs and pinned sites into crisp, scannable 1-4 word sidebar labels (max 26 chars). Strip notification counts like (5), URLs, and bloated SEO suffixes, while keeping the specific app, repo, document, or topic recognizable (e.g. "Pull requests · oven-sh/bun · GitHub" -> "Bun PRs", "AWS Console - EC2 Instances" -> "AWS EC2"). Output JSON {"name":"..."} with no quotes or emojis. ${languageRuleFor(languageMode)}`
-            : `You rename browser tabs and pinned sites into crisp, scannable 1-4 word sidebar labels (max 26 chars). Strip notification counts like (5), URLs, and bloated SEO suffixes, while keeping the specific app, repo, document, or topic recognizable (e.g. "Pull requests · oven-sh/bun · GitHub" -> "Bun PRs", "【最新】東京ラーメン屋ランキング | 食べログ" -> "東京ラーメン"). Output JSON {"name":"..."} with no quotes or emojis. ${languageRuleFor(languageMode)}`,
-      },
+      { role: "system", content: systemPrompt },
       { role: "user", content: lines.join("\n") },
     ],
   };
@@ -218,28 +304,34 @@ export function buildFolderRenamePayload(
   const languageMode = options.languageMode ?? "original";
   const tabLines = folder.tabs.slice(0, 16).map((t, idx) => {
     const host = hostOf(t.url) || "web";
-    const title = (t.title || host).replace(/\s+/g, " ").trim().slice(0, 80);
-    const snippet = (t.snippet || "").replace(/\s+/g, " ").trim().slice(0, 90);
+    const title = (t.title || host).replace(/\s+/g, " ").trim().slice(0, 96);
+    const snippet = (t.snippet || "").replace(/\s+/g, " ").trim().slice(0, 140);
     return snippet
-      ? `${idx + 1}. ${title} (${host}) — ${snippet}`
-      : `${idx + 1}. ${title} (${host})`;
+      ? `${idx + 1}. ${title} — ${snippet} [${host}]`
+      : `${idx + 1}. ${title} [${host}]`;
   });
 
   const header = folder.name ? `Current folder name: ${folder.name}\n` : "";
+  const footer = languageMode === "english" ? "\nWrite the folder name in ENGLISH:" : "";
+  const langRule =
+    languageMode === "english"
+      ? "Always translate and write the folder name in concise ASCII English Title Case."
+      : "CRITICAL: Write the name in the EXACT same language and script as the tabs (Japanese -> Japanese, English -> English). NEVER translate non-English text into English.";
 
   return {
     model,
     temperature: 0,
-    max_tokens: 28,
+    max_tokens: 36,
     cache_prompt: true,
     chat_template_kwargs: { enable_thinking: false },
-    response_format: { type: "json_object" },
+    response_format: buildRenameResponseFormat(languageMode, 28),
     messages: [
       {
         role: "system",
-        content: `You name browser tab groups and pinned folders based on the sites inside them. Produce one crisp, scannable 1-3 word category label (max 24 chars) that captures the shared theme of the tabs (e.g. "AI Dev", "Tokyo Trip", "Finances", "Home Server"). Output JSON {"name":"..."} with no quotes, emojis, or generic words like Folder, Group, Tabs, or Bookmarks. ${languageRuleFor(languageMode)}`,
+        content:
+          `You name browser tab groups and pinned folders based on the actual content and titles of the tabs inside them. Produce one crisp, accurate 1-3 word label (max 28 chars) describing what the pages are about (e.g. "AI Dev", "Light Novels", "Tokyo Trip", "Home Server"). Avoid generic words like Folder, Group, Tabs, Bookmarks, or crude subdomain fragments like "R18 Book". Output JSON {"name":"..."} with no quotes or emojis. ${langRule}`,
       },
-      { role: "user", content: `${header}Tabs inside:\n${tabLines.join("\n")}` },
+      { role: "user", content: `${header}Tabs inside:\n${tabLines.join("\n")}${footer}` },
     ],
   };
 }

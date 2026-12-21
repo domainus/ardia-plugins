@@ -14,11 +14,13 @@ import {
   DEFAULT_LLM_URL,
   buildFolderRenamePayload,
   buildSiteRenamePayload,
+  extractHtmlMetadataSnippet,
   extractSnapshotSnippet,
   extractWorkspaceFolders,
   hasNonAscii,
   hostOf,
   isMessySiteTitle,
+  isPublicHttpUrl,
   parseRenameResponse,
   shouldCleanFolder,
   suggestHeuristicFolderName,
@@ -236,32 +238,61 @@ function isSnapshottable(tab: SiteTab | null): tab is SiteTab {
   );
 }
 
+async function fetchPublicHtmlSnippet(url: string): Promise<string> {
+  if (!isPublicHttpUrl(url)) return "";
+  try {
+    const resp = (await fetch(url, {
+      method: "GET",
+      headers: { Accept: "text/html,application/xhtml+xml" },
+      timeoutMs: 3500,
+    })) as { status?: number; body?: string };
+    if (!resp || !resp.status || resp.status < 200 || resp.status >= 300 || !resp.body) return "";
+    return extractHtmlMetadataSnippet(resp.body, 320);
+  } catch {
+    return "";
+  }
+}
+
+async function fetchLiveSnapshotSnippet(tab: SiteTab): Promise<string> {
+  if (!isSnapshottable(tab)) return "";
+  try {
+    const snap = await call("tabs.snapshot", {
+      tab: tab.id,
+      maxRefs: 160,
+      maxTextBytes: 6000,
+      interactiveOnly: false,
+      wholePage: true,
+      occlusion: false,
+    });
+    return extractSnapshotSnippet(snap, 320);
+  } catch {
+    return "";
+  }
+}
+
+function storeSnippetCache(tab: SiteTab, snippet: string, now: number): void {
+  if (snippetCache.size >= 48) {
+    const oldest = snippetCache.keys().next().value;
+    if (oldest) snippetCache.delete(oldest);
+  }
+  snippetCache.set(tab.id, { url: tab.url, title: tab.title, snippet, at: now });
+}
+
 async function getTabSnippet(tab: SiteTab, contentEnabled: boolean): Promise<string> {
-  if (!contentEnabled || !isSnapshottable(tab)) return "";
+  if (!contentEnabled || !tab || tab.private || !/^https?:\/\//i.test(tab.url || "")) return "";
   const now = Date.now();
   const cached = snippetCache.get(tab.id);
   if (cached && now - cached.at < SNAPSHOT_TTL_MS && cached.url === tab.url) {
     return cached.snippet;
   }
-  try {
-    const snap = await call("tabs.snapshot", {
-      tab: tab.id,
-      maxRefs: 30,
-      maxTextBytes: 1600,
-      interactiveOnly: false,
-      wholePage: true,
-      occlusion: false,
-    });
-    const snippet = extractSnapshotSnippet(snap, 180);
-    if (snippetCache.size >= 48) {
-      const oldest = snippetCache.keys().next().value;
-      if (oldest) snippetCache.delete(oldest);
-    }
-    snippetCache.set(tab.id, { url: tab.url, title: tab.title, snippet, at: now });
-    return snippet;
-  } catch {
-    return "";
+
+  let snippet = await fetchLiveSnapshotSnippet(tab);
+  if (snippet.length < 30) {
+    const metaSnippet = await fetchPublicHtmlSnippet(tab.url);
+    if (metaSnippet.length > snippet.length) snippet = metaSnippet;
   }
+  storeSnippetCache(tab, snippet, now);
+  return snippet;
 }
 
 async function queryLlm(
@@ -489,7 +520,7 @@ async function resolveSiteName(
     pageSnippet: snippet,
     languageMode: cfg.languageMode,
   });
-  const aiName = await queryLlm(cfg, payload, 28);
+  const aiName = await queryLlm(cfg, payload, 34);
   if (aiName) return { name: aiName, usedAi: true };
   return { name: suggestHeuristicSiteName(tab), usedAi: false };
 }
@@ -508,7 +539,7 @@ async function resolveFolderName(
   const payload = buildFolderRenamePayload({ ...folder, tabs: fullTabs }, cfg.model, {
     languageMode: cfg.languageMode,
   });
-  const aiName = await queryLlm(cfg, payload, 24);
+  const aiName = await queryLlm(cfg, payload, 28);
   if (aiName) return { name: aiName, usedAi: true };
   return { name: suggestHeuristicFolderName(folder.tabs), usedAi: false };
 }

@@ -3,11 +3,13 @@ import {
   buildArdiaBinCandidates,
   buildFolderRenamePayload,
   buildSiteRenamePayload,
+  extractHtmlMetadataSnippet,
   extractSnapshotSnippet,
   extractTargetId,
   extractWorkspaceFolders,
   isGenericFolderName,
   isMessySiteTitle,
+  isPublicHttpUrl,
   parseCliApplyReply,
   parseRenameResponse,
   sanitizeDisplayName,
@@ -69,7 +71,7 @@ describe("ai-smart-rename", () => {
       languageMode: "english",
     }) as { messages: Array<{ content: string }> };
     expect(siteOrig.messages[0].content).toContain("NEVER translate");
-    expect(siteOrig.messages[1].content).toContain("Page excerpt: Open PRs");
+    expect(siteOrig.messages[1].content).toContain("Page content: Open PRs");
     expect(siteEng.messages[0].content).toContain("Always translate");
 
     const folderPayload = buildFolderRenamePayload(
@@ -179,5 +181,21 @@ describe("ai-smart-rename", () => {
     const stderrReply = parseCliApplyReply("", "Ardia is not running", 2);
     expect(stderrReply.ok).toBe(false);
     expect(stderrReply.error).toBe("Ardia is not running");
+  });
+
+  test("extracts og:title, h1, and description metadata from HTML for sleeping tabs", () => {
+    const html = `<!doctype html><html><head>
+      <title>Store Page</title>
+      <meta property="og:title" content="Designing Data-Intensive Applications &amp; Systems" />
+      <meta name="description" content="A deep dive into distributed systems by Martin Kleppmann." />
+    </head><body><h1>Designing Data-Intensive Applications</h1></body></html>`;
+    const snippet = extractHtmlMetadataSnippet(html, 320);
+    expect(snippet).toContain("Designing Data-Intensive Applications & Systems");
+    expect(snippet).toContain("Martin Kleppmann");
+
+    expect(isPublicHttpUrl("https://r18.bookwalker.jp/de1234/")).toBe(true);
+    expect(isPublicHttpUrl("http://127.0.0.1:18434/health")).toBe(false);
+    expect(isPublicHttpUrl("http://100.64.1.10/ui")).toBe(false);
+    expect(isPublicHttpUrl("https://nas.netbird.selfhosted/")).toBe(false);
   });
 });

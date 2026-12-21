@@ -2,7 +2,7 @@
   "manifest": 3,
   "id": "ai-smart-rename",
   "name": "AI Smart Rename",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Intelligently renames tabs, pinned sites, tab groups, and pinned folders using your local tiny LLM (Qwen3.5-2B) + page content context, with a one-click sidebar footer sparkle icon, right-side AI Rename Panel, shortcuts, English/original language mode, and 30-step undo.",
   "main": "src/main.ts",
   "capabilities": {
