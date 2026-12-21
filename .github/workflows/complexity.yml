@@ -42,7 +42,7 @@ jobs:
 
       - name: Upload complexity report artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cyclomatic-complexity-report
           path: |
