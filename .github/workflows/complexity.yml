@@ -84,7 +84,8 @@ jobs:
             }
 
       - name: Enforce ESLint complexity & max-depth rules
-        run: bunx eslint --rule 'complexity: ["error", {"max": 12}]' --rule 'max-depth: ["error", 4]' "plugins/**/*.{ts,tsx}" "scripts/**/*.ts"
+        run: |
+          bunx eslint --rule 'complexity: ["error", {"max": 12}]' --rule 'max-depth: ["error", 4]' "plugins/**/*.{ts,tsx}" "scripts/**/*.ts"
 
       - name: Fail job if AST complexity gate failed
         if: steps.ast_gate.outcome != 'success'
