@@ -1,4 +1,4 @@
-# Live Sports Scores (`v1.1.0`)
+# Live Sports Scores (`v1.2.0`)
 
 Facet-style live sports scores in Ardia Browser's sidebar with a guided first-run onboarding wizard, dynamic placement switching, multi-league coverage, and zero API keys required.
 

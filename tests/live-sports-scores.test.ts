@@ -7,10 +7,13 @@ import {
   collectLiveTeams,
   computePollDelayMs,
   detectScoreNotifications,
+  filterTeams,
   parseEspnScoreboard,
+  parseEspnTeams,
   scoreboardUrl,
   selectActiveLiveCardGames,
   sortGames,
+  teamsUrl,
 } from "../plugins/live-sports-scores/src/espn";
 import {
   DEFAULT_PREFS,
@@ -261,5 +264,37 @@ describe("live-sports-scores ESPN parser & helpers", () => {
 
     const teams = collectLiveTeams(parseEspnScoreboard("nba", SAMPLE_NBA_JSON));
     expect(teams.map((t) => t.abbr)).toEqual(["DEN", "LAL", "BOS", "NY"]);
+  });
+
+  test("parses full ESPN team directory and filters by name, city, or abbreviation", () => {
+    const raw = JSON.stringify({
+      sports: [
+        {
+          leagues: [
+            {
+              teams: [
+                { team: { abbreviation: "MIA", shortDisplayName: "Dolphins", displayName: "Miami Dolphins" } },
+                { team: { abbreviation: "ARI", shortDisplayName: "Cardinals", displayName: "Arizona Cardinals" } },
+                { team: { abbreviation: "JAX", shortDisplayName: "Jaguars", displayName: "Jacksonville Jaguars" } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(teamsUrl("nfl")).toBe(
+      "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams?limit=500",
+    );
+    const parsed = parseEspnTeams("nfl", raw);
+    expect(parsed.map((t) => t.abbr)).toEqual(["ARI", "MIA", "JAX"]);
+
+    const byCity = filterTeams(parsed, "miami", new Set());
+    expect(byCity.map((t) => t.abbr)).toEqual(["MIA"]);
+
+    const byAbbr = filterTeams(parsed, "jax", new Set());
+    expect(byAbbr.map((t) => t.abbr)).toEqual(["JAX"]);
+
+    const starredFirst = filterTeams(parsed, "", new Set([teamKey("nfl", "JAX")]));
+    expect(starredFirst[0].abbr).toBe("JAX");
   });
 });

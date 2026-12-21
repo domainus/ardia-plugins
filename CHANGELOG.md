@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.7.0] - 2026-12-21
+### Added
+- **`live-sports-scores` (`v1.2.0`):**
+  - **Full live team directories for every league:** Loads the complete team roster directly from ESPN's `/teams?limit=500` API (all 32 NFL teams, 30 NBA, 32 NHL, 30 MLB, 20 EPL, 30 MLS, and 500+ CFB/CBB teams), with all 32 NFL teams also bundled for instant offline display.
+  - **Native `TextInput` team search** in Onboarding Step 3: Filter any league's teams live by team name, city, or abbreviation, with starred teams floated to the top and clean single-line `N starred` alignment.
+
 ## [v1.6.0] - 2026-12-21
 ### Added
 - **`ai-smart-rename` (`v1.1.0`):**

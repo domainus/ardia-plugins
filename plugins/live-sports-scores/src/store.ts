@@ -6,12 +6,14 @@ import {
   computePollDelayMs,
   detectScoreNotifications,
   parseEspnScoreboard,
+  parseEspnTeams,
   scoreboardUrl,
   selectActiveLiveCardGames,
   sortGames,
+  teamsUrl,
 } from "./espn";
-import { DEFAULT_PREFS, sanitizePrefs } from "./leagues";
-import type { GameSummary, LeagueId, SportsPrefs } from "./leagues";
+import { DEFAULT_PREFS, LEAGUE_BY_ID, sanitizePrefs } from "./leagues";
+import type { GameSummary, LeagueId, SportsPrefs, TeamOption } from "./leagues";
 
 const STORAGE_KEY = "prefs.v1";
 
@@ -33,6 +35,8 @@ export interface StoreSnapshot {
   onboardingOpen: boolean;
   selectedLeague: LeagueId | "all";
   cardIndex: number;
+  teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
+  loadingTeamsFor: LeagueId | null;
 }
 
 type Listener = () => void;
@@ -50,7 +54,11 @@ let state: StoreSnapshot = {
   onboardingOpen: false,
   selectedLeague: "all",
   cardIndex: 0,
+  teamsByLeague: {},
+  loadingTeamsFor: null,
 };
+
+const teamFetchInFlight = new Set<LeagueId>();
 
 let booted = false;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -343,6 +351,34 @@ export function stepCardIndex(delta: number): void {
   if (count <= 1) return;
   const next = (state.cardIndex + delta + count) % count;
   setState({ cardIndex: next });
+}
+
+export async function ensureLeagueTeams(league: LeagueId): Promise<void> {
+  if (LEAGUE_BY_ID[league].kind !== "team") return;
+  if (state.teamsByLeague[league] || teamFetchInFlight.has(league)) return;
+  teamFetchInFlight.add(league);
+  setState({ loadingTeamsFor: league });
+  try {
+    const res = await fetch(teamsUrl(league), {
+      method: "GET",
+      headers: ESPN_HEADERS,
+      timeoutMs: 8000,
+    });
+    if (res.status >= 200 && res.status < 300 && res.body) {
+      const parsed = parseEspnTeams(league, res.body);
+      if (parsed.length > 0) {
+        setState({
+          teamsByLeague: { ...state.teamsByLeague, [league]: parsed },
+        });
+      }
+    }
+  } catch {
+  } finally {
+    teamFetchInFlight.delete(league);
+    if (state.loadingTeamsFor === league) {
+      setState({ loadingTeamsFor: null });
+    }
+  }
 }
 
 export async function openGameInTab(url: string | null): Promise<void> {

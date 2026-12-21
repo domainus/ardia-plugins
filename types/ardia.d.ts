@@ -20,6 +20,13 @@ declare module "ardia/widgets" {
     color?: string;
   }): unknown;
   export function NativeSlot(props?: { name?: string }): unknown;
+  export function TextInput(props: {
+    value?: string;
+    placeholder?: string;
+    class?: string;
+    onChange?: (value: unknown) => void;
+    onSubmit?: (value: unknown) => void;
+  }): unknown;
 }
 
 declare module "ardia/fs" {

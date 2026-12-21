@@ -27,6 +27,7 @@ export interface TeamOption {
   league: LeagueId;
   abbr: string;
   name: string;
+  fullName?: string;
 }
 
 export interface TeamSide {
@@ -95,22 +96,38 @@ export const DEFAULT_PREFS: SportsPrefs = {
 
 export const POPULAR_TEAMS: Partial<Record<LeagueId, Array<{ abbr: string; name: string }>>> = {
   nfl: [
-    { abbr: "KC", name: "Chiefs" },
-    { abbr: "PHI", name: "Eagles" },
-    { abbr: "BUF", name: "Bills" },
-    { abbr: "SF", name: "49ers" },
+    { abbr: "ARI", name: "Cardinals" },
+    { abbr: "ATL", name: "Falcons" },
     { abbr: "BAL", name: "Ravens" },
-    { abbr: "DET", name: "Lions" },
-    { abbr: "DAL", name: "Cowboys" },
-    { abbr: "GB", name: "Packers" },
-    { abbr: "DEN", name: "Broncos" },
-    { abbr: "SEA", name: "Seahawks" },
-    { abbr: "LAR", name: "Rams" },
-    { abbr: "MIN", name: "Vikings" },
+    { abbr: "BUF", name: "Bills" },
+    { abbr: "CAR", name: "Panthers" },
+    { abbr: "CHI", name: "Bears" },
     { abbr: "CIN", name: "Bengals" },
-    { abbr: "PIT", name: "Steelers" },
+    { abbr: "CLE", name: "Browns" },
+    { abbr: "DAL", name: "Cowboys" },
+    { abbr: "DEN", name: "Broncos" },
+    { abbr: "DET", name: "Lions" },
+    { abbr: "GB", name: "Packers" },
+    { abbr: "HOU", name: "Texans" },
+    { abbr: "IND", name: "Colts" },
+    { abbr: "JAX", name: "Jaguars" },
+    { abbr: "KC", name: "Chiefs" },
+    { abbr: "LV", name: "Raiders" },
+    { abbr: "LAC", name: "Chargers" },
+    { abbr: "LAR", name: "Rams" },
+    { abbr: "MIA", name: "Dolphins" },
+    { abbr: "MIN", name: "Vikings" },
     { abbr: "NE", name: "Patriots" },
+    { abbr: "NO", name: "Saints" },
     { abbr: "NYG", name: "Giants" },
+    { abbr: "NYJ", name: "Jets" },
+    { abbr: "PHI", name: "Eagles" },
+    { abbr: "PIT", name: "Steelers" },
+    { abbr: "SF", name: "49ers" },
+    { abbr: "SEA", name: "Seahawks" },
+    { abbr: "TB", name: "Buccaneers" },
+    { abbr: "TEN", name: "Titans" },
+    { abbr: "WSH", name: "Commanders" },
   ],
   nba: [
     { abbr: "LAL", name: "Lakers" },

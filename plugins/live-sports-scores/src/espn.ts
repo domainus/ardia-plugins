@@ -53,6 +53,10 @@ export function scoreboardUrl(league: LeagueId): string {
   return `${ESPN_BASE}/${LEAGUE_BY_ID[league].espnPath}/scoreboard`;
 }
 
+export function teamsUrl(league: LeagueId): string {
+  return `${ESPN_BASE}/${LEAGUE_BY_ID[league].espnPath}/teams?limit=500`;
+}
+
 export function mapEspnPhase(state: string | undefined): GamePhase {
   if (state === "in") return "live";
   if (state === "post") return "post";
@@ -284,4 +288,69 @@ export function collectLiveTeams(games: readonly GameSummary[]): TeamOption[] {
     }
   }
   return out;
+}
+
+interface RawEspnTeamItem {
+  team?: {
+    abbreviation?: string;
+    shortDisplayName?: string;
+    displayName?: string;
+  };
+}
+
+interface RawEspnTeamsPayload {
+  sports?: Array<{
+    leagues?: Array<{
+      teams?: RawEspnTeamItem[];
+    }>;
+  }>;
+}
+
+function toTeamOption(league: LeagueId, item: RawEspnTeamItem): TeamOption | null {
+  const team = item.team;
+  if (!team) return null;
+  const abbr = readString(team.abbreviation).toUpperCase();
+  const fullName = readString(team.displayName);
+  const name = readString(team.shortDisplayName) || fullName || abbr;
+  if (!abbr || !name) return null;
+  return { league, abbr, name, fullName: fullName || name };
+}
+
+export function parseEspnTeams(league: LeagueId, jsonText: string): TeamOption[] {
+  let parsed: RawEspnTeamsPayload;
+  try {
+    parsed = JSON.parse(jsonText) as RawEspnTeamsPayload;
+  } catch {
+    return [];
+  }
+  const rawList = parsed.sports?.[0]?.leagues?.[0]?.teams ?? [];
+  const seen = new Set<string>();
+  const out: TeamOption[] = [];
+  for (const item of rawList) {
+    const opt = toTeamOption(league, item);
+    if (!opt || seen.has(opt.abbr)) continue;
+    seen.add(opt.abbr);
+    out.push(opt);
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function teamMatchesQuery(team: TeamOption, needle: string): boolean {
+  const hay = `${team.abbr} ${team.name} ${team.fullName ?? ""}`.toLowerCase();
+  return hay.includes(needle);
+}
+
+export function filterTeams(
+  teams: readonly TeamOption[],
+  query: string,
+  starredKeys: ReadonlySet<string>,
+): TeamOption[] {
+  const needle = query.trim().toLowerCase();
+  const matched = needle ? teams.filter((t) => teamMatchesQuery(t, needle)) : [...teams];
+  return matched.sort((a, b) => {
+    const aStar = starredKeys.has(teamKey(a.league, a.abbr));
+    const bStar = starredKeys.has(teamKey(b.league, b.abbr));
+    if (aStar !== bStar) return aStar ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
 }

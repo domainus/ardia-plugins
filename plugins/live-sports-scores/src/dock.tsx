@@ -4,6 +4,7 @@ import { ScoreboardPanel } from "./scoreboard";
 import {
   closeOverlays,
   completeOnboarding,
+  ensureLeagueTeams,
   getSnapshot,
   openGameInTab,
   openOnboarding,
@@ -26,6 +27,9 @@ export default function LiveSportsDock(_props: unknown, cx: ViewContext) {
     return (
       <OnboardingWizard
         initialPrefs={snap.prefs}
+        teamsByLeague={snap.teamsByLeague}
+        loadingTeamsFor={snap.loadingTeamsFor}
+        onLoadLeagueTeams={(league) => void ensureLeagueTeams(league)}
         onFinish={(next) => void completeOnboarding(next)}
         onCancel={closeOverlays}
       />

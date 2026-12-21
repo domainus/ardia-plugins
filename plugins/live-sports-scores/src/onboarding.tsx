@@ -1,10 +1,20 @@
 import type { ViewContext } from "ardia/ui";
-import { Icon } from "ardia/widgets";
-import { LEAGUES, POPULAR_TEAMS, teamKey } from "./leagues";
-import type { FooterCorner, LeagueId, PlacementMode, SportsPrefs } from "./leagues";
+import { Icon, TextInput } from "ardia/widgets";
+import { filterTeams } from "./espn";
+import { LEAGUES, LEAGUE_BY_ID, POPULAR_TEAMS, teamKey } from "./leagues";
+import type {
+  FooterCorner,
+  LeagueId,
+  PlacementMode,
+  SportsPrefs,
+  TeamOption,
+} from "./leagues";
 
 export interface OnboardingProps {
   initialPrefs: SportsPrefs;
+  teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
+  loadingTeamsFor: LeagueId | null;
+  onLoadLeagueTeams: (league: LeagueId) => void;
   onFinish: (prefs: SportsPrefs) => void;
   onCancel: () => void;
 }
@@ -210,28 +220,116 @@ function ToggleRow(props: {
   );
 }
 
+const MAX_VISIBLE_TEAMS = 48;
+
+function extractInputText(event: unknown): string {
+  if (typeof event === "string") return event;
+  if (event && typeof event === "object" && "value" in event) {
+    const val = (event as { value?: unknown }).value;
+    return typeof val === "string" ? val : "";
+  }
+  return "";
+}
+
+function getLeagueRoster(
+  league: LeagueId,
+  teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>,
+): TeamOption[] {
+  const fetched = teamsByLeague[league];
+  if (fetched && fetched.length > 0) return fetched;
+  return (POPULAR_TEAMS[league] ?? []).map((t) => ({
+    league,
+    abbr: t.abbr,
+    name: t.name,
+    fullName: t.name,
+  }));
+}
+
+function TeamChipList(props: {
+  league: LeagueId;
+  roster: readonly TeamOption[];
+  query: string;
+  loading: boolean;
+  favoriteTeams: readonly string[];
+  onToggleTeam: (key: string) => void;
+}) {
+  const starredSet = new Set(props.favoriteTeams);
+  const filtered = filterTeams(props.roster, props.query, starredSet);
+  const visible = filtered.slice(0, MAX_VISIBLE_TEAMS);
+  const hiddenCount = filtered.length - visible.length;
+
+  if (visible.length === 0) {
+    return (
+      <div class="px-3 py-3 rounded-[9px] bg-surface border border-border text-[11px] text-muted text-center">
+        {props.loading ? "Loading teams…" : `No teams match "${props.query.trim()}".`}
+      </div>
+    );
+  }
+
+  return (
+    <div class="flex flex-col gap-1.5">
+      <div class="flex flex-row flex-wrap gap-1.5">
+        {visible.map((team) => {
+          const key = teamKey(props.league, team.abbr);
+          const starred = starredSet.has(key);
+          return (
+            <div
+              key={key}
+              class={
+                starred
+                  ? "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface-hover border border-accent cursor-pointer"
+                  : "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
+              }
+              onClick={() => props.onToggleTeam(key)}
+            >
+              <Icon
+                name={starred ? "star.fill" : "star"}
+                size={11}
+                color={starred ? "warning" : "muted"}
+              />
+              <div class="text-[11px] font-medium text-foreground">{team.name}</div>
+            </div>
+          );
+        })}
+      </div>
+      {hiddenCount > 0 ? (
+        <div class="text-[10px] text-muted px-0.5">
+          Showing {visible.length} of {filtered.length} teams — search above to filter.
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function TeamsStep(props: {
   leagues: readonly LeagueId[];
   activeLeague: LeagueId;
+  query: string;
+  teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
+  loadingTeamsFor: LeagueId | null;
   favoriteTeams: readonly string[];
   autoPinFavorites: boolean;
   notifyFavorites: boolean;
   onSelectLeague: (league: LeagueId) => void;
+  onQueryChange: (value: string) => void;
   onToggleTeam: (key: string) => void;
   onToggleAutoPin: () => void;
   onToggleNotify: () => void;
 }) {
-  const teamLeagues = props.leagues.filter((id) => Boolean(POPULAR_TEAMS[id]));
+  const teamLeagues = props.leagues.filter((id) => LEAGUE_BY_ID[id].kind === "team");
   const currentLeague = teamLeagues.includes(props.activeLeague)
     ? props.activeLeague
     : teamLeagues[0];
-  const roster = currentLeague ? (POPULAR_TEAMS[currentLeague] ?? []) : [];
+  const roster = currentLeague
+    ? getLeagueRoster(currentLeague, props.teamsByLeague)
+    : [];
+  const loading = currentLeague !== undefined && props.loadingTeamsFor === currentLeague;
 
   return (
     <div class="flex flex-col gap-3">
-      <div class="flex flex-row items-center justify-between">
+      <div class="flex flex-row items-center justify-between gap-2">
         <div class="text-[11px] text-muted">Star favorite teams (optional):</div>
-        <div class="text-[11px] text-accent font-semibold">
+        <div class="text-[11px] text-accent font-semibold whitespace-nowrap shrink-0">
           {props.favoriteTeams.length} starred
         </div>
       </div>
@@ -251,38 +349,37 @@ function TeamsStep(props: {
                   }
                   onClick={() => props.onSelectLeague(id)}
                 >
-                  {id.toUpperCase()}
+                  {LEAGUE_BY_ID[id].label}
                 </div>
               );
             })}
           </div>
 
-          <div class="flex flex-row flex-wrap gap-1.5">
-            {roster.map((team) => {
-              const key = teamKey(currentLeague, team.abbr);
-              const starred = props.favoriteTeams.includes(key);
-              return (
-                <div
-                  key={key}
-                  class={
-                    starred
-                      ? "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface-hover border border-accent cursor-pointer"
-                      : "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
-                  }
-                  onClick={() => props.onToggleTeam(key)}
-                >
-                  <Icon
-                    name={starred ? "star.fill" : "star"}
-                    size={11}
-                    color={starred ? "warning" : "muted"}
-                  />
-                  <div class="text-[11px] font-medium text-foreground">
-                    {team.name}
-                  </div>
-                </div>
-              );
-            })}
+          <div class="flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface-hover border border-border">
+            <TextInput
+              value={props.query}
+              placeholder={`Search ${LEAGUE_BY_ID[currentLeague].label} teams (${roster.length})…`}
+              class="flex-1 text-xs text-foreground"
+              onChange={(ev) => props.onQueryChange(extractInputText(ev))}
+            />
+            {props.query ? (
+              <div
+                class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-surface cursor-pointer shrink-0 opacity-75 hover:opacity-100"
+                onClick={() => props.onQueryChange("")}
+              >
+                <Icon name="xmark" size={10} color="muted" />
+              </div>
+            ) : null}
           </div>
+
+          <TeamChipList
+            league={currentLeague}
+            roster={roster}
+            query={props.query}
+            loading={loading}
+            favoriteTeams={props.favoriteTeams}
+            onToggleTeam={props.onToggleTeam}
+          />
         </div>
       ) : (
         <div class="px-3 py-2.5 rounded-[9px] bg-surface border border-border text-[11px] text-muted">
@@ -312,10 +409,17 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
   const [teamTab, setTeamTab] = cx.useState<LeagueId>(
     () => props.initialPrefs.leagues[0] ?? "nfl",
   );
+  const [teamQuery, setTeamQuery] = cx.useState<string>("");
 
   const canAdvance = step !== 1 || draft.leagues.length > 0;
   const isLast = step === 2;
   const meta = STEP_META[step];
+
+  function selectTeamLeague(league: LeagueId): void {
+    setTeamTab(league);
+    setTeamQuery("");
+    props.onLoadLeagueTeams(league);
+  }
 
   function handleNext(): void {
     if (!canAdvance) return;
@@ -323,7 +427,12 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
       props.onFinish({ ...draft, onboarded: true });
       return;
     }
-    setStep((s) => s + 1);
+    const nextStep = step + 1;
+    setStep(nextStep);
+    if (nextStep === 2) {
+      const firstTeamLeague = draft.leagues.find((id) => LEAGUE_BY_ID[id].kind === "team");
+      if (firstTeamLeague) selectTeamLeague(firstTeamLeague);
+    }
   }
 
   return (
@@ -368,10 +477,14 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
           <TeamsStep
             leagues={draft.leagues}
             activeLeague={teamTab}
+            query={teamQuery}
+            teamsByLeague={props.teamsByLeague}
+            loadingTeamsFor={props.loadingTeamsFor}
             favoriteTeams={draft.favoriteTeams}
             autoPinFavorites={draft.autoPinFavorites}
             notifyFavorites={draft.notifyFavorites}
-            onSelectLeague={setTeamTab}
+            onSelectLeague={selectTeamLeague}
+            onQueryChange={setTeamQuery}
             onToggleTeam={(key) =>
               setDraft((d) => ({
                 ...d,
