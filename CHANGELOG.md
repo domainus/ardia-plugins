@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.15.2] - 2026-12-21
+### Changed
+- **`live-sports-scores` (`v1.6.2`):**
+  - Added balanced **`5px` top spacing** (`pt-[5px]` inside `h-[47px]` wrapper with `h-[42px]` card) between the top of the footer divider and the Live Activity score card, keeping symmetrical breathing room above the card and below it above the Downloads / Sports / Sync buttons.
+
 ## [v1.15.1] - 2026-12-21
 ### Changed
 - **`live-sports-scores` (`v1.6.1`):**

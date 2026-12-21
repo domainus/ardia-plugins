@@ -115,8 +115,8 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   const isLive = current.phase === "live";
 
   return (
-    <div class="w-full h-[45px] max-h-[45px] shrink-0 overflow-hidden flex flex-col justify-end pt-[1px]">
-      <div class="w-full h-[44px] shrink-0 overflow-hidden flex flex-col justify-center gap-[3px] px-2.5 rounded-[9px] bg-surface border border-border hover:bg-surface-hover">
+    <div class="w-full h-[47px] max-h-[47px] shrink-0 overflow-hidden flex flex-col justify-end pt-[5px]">
+      <div class="w-full h-[42px] shrink-0 overflow-hidden flex flex-col justify-center gap-[2px] px-2.5 rounded-[9px] bg-surface border border-border hover:bg-surface-hover">
         <div class="flex flex-row items-center justify-between gap-1.5 h-[15px] shrink-0 overflow-hidden">
           <div
             class="flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
