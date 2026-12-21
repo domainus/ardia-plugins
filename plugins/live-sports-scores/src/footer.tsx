@@ -7,23 +7,14 @@ import {
   getSnapshot,
   openOnboarding,
   refreshScores,
-  subscribe,
+  subscribeView,
   togglePopover,
 } from "./store";
-
-let commandsWired = false;
 
 function handleCommandId(id: string): void {
   if (id === "live-sports-scores.toggle") togglePopover();
   else if (id === "live-sports-scores.refresh") void refreshScores();
   else if (id === "live-sports-scores.setup") openOnboarding();
-}
-
-function ensureCommandsWired(): void {
-  if (commandsWired) return;
-  commandsWired = true;
-  command.on((e: { command: string }) => handleCommandId(e.command));
-  fired.on((e: { command: string }) => handleCommandId(e.command));
 }
 
 export default function LiveSportsFooterOverlay(_props: unknown, cx: ViewContext) {
@@ -32,14 +23,16 @@ export default function LiveSportsFooterOverlay(_props: unknown, cx: ViewContext
 
   if (!mountedRef.current) {
     mountedRef.current = true;
-    ensureCommandsWired();
-    subscribe(() => setSnap(getSnapshot()));
+    command.on((e: { command: string }) => handleCommandId(e.command));
+    fired.on((e: { command: string }) => handleCommandId(e.command));
+    subscribeView("footer", () => setSnap(getSnapshot()));
     void bootStore();
   }
 
   const anyOpen = snap.onboardingOpen || snap.popoverOpen;
   const hasLive = snap.games.some((g) => g.phase === "live");
   const needsSetup = snap.ready && !snap.prefs.onboarded;
+  const hasError = Boolean(snap.error);
   const cornerClass =
     snap.prefs.footerCorner === "far-right" ? "right-[0px]" : "right-[32px]";
   const stateClass = anyOpen
@@ -47,16 +40,18 @@ export default function LiveSportsFooterOverlay(_props: unknown, cx: ViewContext
     : "opacity-85 hover:opacity-100 hover:bg-surface-hover";
   const dotClass = needsSetup
     ? "absolute right-1 bottom-1 size-[5px] rounded-full bg-accent"
-    : hasLive
-      ? "absolute right-1 bottom-1 size-[5px] rounded-full bg-danger"
-      : null;
+    : hasError
+      ? "absolute right-1 bottom-1 size-[5px] rounded-full bg-warning"
+      : hasLive
+        ? "absolute right-1 bottom-1 size-[5px] rounded-full bg-danger"
+        : null;
 
   return (
     <div
       class={`absolute ${cornerClass} bottom-[8px] flex flex-row items-center justify-center size-7 rounded-[8px] cursor-pointer ${stateClass}`}
       onClick={togglePopover}
     >
-      <Icon name="sportscourt" size={15} color="foreground" />
+      <Icon name={anyOpen ? "sportscourt.fill" : "sportscourt"} size={15} color="foreground" />
       {dotClass ? <div class={dotClass} /> : null}
     </div>
   );

@@ -5,7 +5,7 @@ import { get, set } from "ardia/storage";
 import {
   computePollDelayMs,
   detectScoreNotifications,
-  parseEspnScoreboard,
+  parseEspnScoreboardStrict,
   parseEspnTeams,
   scoreboardUrl,
   selectActiveLiveCardGames,
@@ -30,18 +30,30 @@ export interface StoreSnapshot {
   liveCardGames: GameSummary[];
   loading: boolean;
   error: string | null;
+  staleLeagues: LeagueId[];
   updatedAt: string;
   popoverOpen: boolean;
   onboardingOpen: boolean;
   selectedLeague: LeagueId | "all";
-  cardIndex: number;
+  activeCardGameId: string | null;
   teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
-  loadingTeamsFor: LeagueId | null;
+  loadingTeams: LeagueId[];
+  teamErrors: LeagueId[];
 }
+
+export type EditableOnboardingPrefs = Pick<
+  SportsPrefs,
+  | "placement"
+  | "footerCorner"
+  | "leagues"
+  | "favoriteTeams"
+  | "autoPinFavorites"
+  | "notifyFavorites"
+>;
 
 type Listener = () => void;
 
-const listeners = new Set<Listener>();
+const viewListeners = new Map<string, Listener>();
 let state: StoreSnapshot = {
   ready: false,
   prefs: { ...DEFAULT_PREFS },
@@ -49,27 +61,37 @@ let state: StoreSnapshot = {
   liveCardGames: [],
   loading: false,
   error: null,
+  staleLeagues: [],
   updatedAt: "Not checked yet",
   popoverOpen: false,
   onboardingOpen: false,
   selectedLeague: "all",
-  cardIndex: 0,
+  activeCardGameId: null,
   teamsByLeague: {},
-  loadingTeamsFor: null,
+  loadingTeams: [],
+  teamErrors: [],
 };
 
-const teamFetchInFlight = new Set<LeagueId>();
-const dismissedAutoPins = new Set<string>();
-
 let booted = false;
+let prefsGeneration = 0;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let fetchInFlight = false;
+let refreshQueued = false;
 let liveCardHandle: unknown = null;
 let dockHandle: unknown = null;
+let reconcileRunning = false;
+let reconcilePending = false;
+let pendingDockRemount = false;
+let gamesByLeague: Partial<Record<LeagueId, GameSummary[]>> = {};
+const teamFetchInFlight = new Set<LeagueId>();
+const dismissedAutoPins = new Set<string>();
+let saveChain: Promise<void> = Promise.resolve();
 
 function emit(): void {
-  for (const listener of listeners) {
-    listener();
+  for (const listener of viewListeners.values()) {
+    try {
+      listener();
+    } catch {}
   }
 }
 
@@ -100,52 +122,92 @@ async function safeUnregister(handle: unknown): Promise<void> {
   } catch {}
 }
 
-async function syncDynamicRegistration(
-  want: boolean,
-  current: unknown,
-  registerFn: () => Promise<unknown>,
-): Promise<unknown> {
-  if (want && current === null) {
+function wantsLiveCard(): boolean {
+  return (
+    state.prefs.onboarded &&
+    state.prefs.placement !== "icon-only" &&
+    state.liveCardGames.length > 0
+  );
+}
+
+function wantsDockPanel(): boolean {
+  return state.onboardingOpen || state.popoverOpen;
+}
+
+async function reconcileLiveCardSlot(): Promise<void> {
+  const want = wantsLiveCard();
+  if (want && liveCardHandle === null) {
+    let created: unknown = null;
     try {
-      return extractHandle(await registerFn());
-    } catch {
-      return null;
+      created = extractHandle(
+        await registerSlot({
+          slot: "sidebar.layout",
+          mode: "append",
+          view: "src/live-card.tsx",
+        }),
+      );
+    } catch {}
+    if (created !== null && !wantsLiveCard()) {
+      await safeUnregister(created);
+      return;
     }
+    liveCardHandle = created;
+  } else if (!want && liveCardHandle !== null) {
+    const old = liveCardHandle;
+    liveCardHandle = null;
+    await safeUnregister(old);
   }
-  if (!want && current !== null) {
-    await safeUnregister(current);
-    return null;
+}
+
+async function reconcileDockSlot(forceRemount: boolean): Promise<void> {
+  if (forceRemount && dockHandle !== null) {
+    const old = dockHandle;
+    dockHandle = null;
+    await safeUnregister(old);
   }
-  return current;
+  const want = wantsDockPanel();
+  if (want && dockHandle === null) {
+    let created: unknown = null;
+    try {
+      created = extractHandle(
+        await registerDock({
+          id: "live-sports-scores",
+          title: "Live Sports",
+          edge: "right",
+          view: "src/dock.tsx",
+        }),
+      );
+    } catch {}
+    if (created !== null && !wantsDockPanel()) {
+      await safeUnregister(created);
+      return;
+    }
+    dockHandle = created;
+  } else if (!want && dockHandle !== null) {
+    const old = dockHandle;
+    dockHandle = null;
+    await safeUnregister(old);
+  }
 }
 
 async function reconcileDynamicChrome(forceRemountDock = false): Promise<void> {
-  const allowCard = state.prefs.placement !== "icon-only";
-  const wantCard =
-    state.prefs.onboarded && allowCard && state.liveCardGames.length > 0;
-  const wantDock = state.onboardingOpen || state.popoverOpen;
-
-  liveCardHandle = await syncDynamicRegistration(wantCard, liveCardHandle, () =>
-    registerSlot({
-      slot: "sidebar.pinned",
-      mode: "append",
-      view: "src/live-card.tsx",
-    }),
-  );
-
-  if (forceRemountDock && dockHandle !== null) {
-    await safeUnregister(dockHandle);
-    dockHandle = null;
+  if (forceRemountDock) pendingDockRemount = true;
+  if (reconcileRunning) {
+    reconcilePending = true;
+    return;
   }
-
-  dockHandle = await syncDynamicRegistration(wantDock, dockHandle, () =>
-    registerDock({
-      id: "live-sports-scores",
-      title: "Live Sports",
-      edge: "right",
-      view: "src/dock.tsx",
-    }),
-  );
+  reconcileRunning = true;
+  try {
+    do {
+      reconcilePending = false;
+      const remount = pendingDockRemount;
+      pendingDockRemount = false;
+      await reconcileLiveCardSlot();
+      await reconcileDockSlot(remount);
+    } while (reconcilePending || pendingDockRemount);
+  } finally {
+    reconcileRunning = false;
+  }
 }
 
 function scheduleNextPoll(): void {
@@ -157,35 +219,55 @@ function scheduleNextPoll(): void {
   const delay = computePollDelayMs(
     state.games,
     state.popoverOpen,
-    state.liveCardGames.length > 0,
+    wantsLiveCard(),
   );
   pollTimer = setTimeout(() => {
     void refreshScores();
   }, delay);
 }
 
-async function persistPrefs(next: SportsPrefs): Promise<void> {
-  try {
-    await set(STORAGE_KEY, next);
-  } catch {}
+function persistPrefs(next: SportsPrefs): Promise<void> {
+  saveChain = saveChain
+    .then(() => set(STORAGE_KEY, next))
+    .catch(() => {});
+  return saveChain;
 }
 
-function recomputeDerivedGames(games: GameSummary[], prefs: SportsPrefs): {
-  sorted: GameSummary[];
+function resolveActiveCardId(
+  liveCardGames: readonly GameSummary[],
+  currentId: string | null,
+): string | null {
+  if (liveCardGames.length === 0) return null;
+  if (currentId && liveCardGames.some((g) => g.id === currentId)) return currentId;
+  return liveCardGames[0].id;
+}
+
+function collectEnabledGames(leagues: readonly LeagueId[]): GameSummary[] {
+  const combined: GameSummary[] = [];
+  for (const league of leagues) {
+    const cached = gamesByLeague[league];
+    if (cached) combined.push(...cached);
+  }
+  return combined;
+}
+
+function deriveGameState(prefs: SportsPrefs): {
+  games: GameSummary[];
   liveCardGames: GameSummary[];
-  cardIndex: number;
+  activeCardGameId: string | null;
 } {
-  const sorted = sortGames(games, prefs.favoriteTeams, prefs.pinnedGameIds);
-  const liveCardGames = selectActiveLiveCardGames(sorted, prefs, dismissedAutoPins);
-  const maxIdx = Math.max(0, liveCardGames.length - 1);
+  const raw = collectEnabledGames(prefs.leagues);
+  const games = sortGames(raw, prefs.favoriteTeams, prefs.pinnedGameIds);
+  const liveCardGames = selectActiveLiveCardGames(games, prefs, dismissedAutoPins);
   return {
-    sorted,
+    games,
     liveCardGames,
-    cardIndex: Math.min(state.cardIndex, maxIdx),
+    activeCardGameId: resolveActiveCardId(liveCardGames, state.activeCardGameId),
   };
 }
 
 async function fetchLeagueGames(league: LeagueId): Promise<{
+  league: LeagueId;
   games: GameSummary[];
   ok: boolean;
 }> {
@@ -196,48 +278,86 @@ async function fetchLeagueGames(league: LeagueId): Promise<{
       timeoutMs: 8000,
     });
     if (res.status < 200 || res.status >= 300 || !res.body) {
-      return { games: [], ok: false };
+      return { league, games: [], ok: false };
     }
-    return { games: parseEspnScoreboard(league, res.body), ok: true };
+    const parsed = parseEspnScoreboardStrict(league, res.body);
+    return { league, games: parsed.games, ok: parsed.ok };
   } catch {
-    return { games: [], ok: false };
+    return { league, games: [], ok: false };
   }
 }
 
+function emitNotifications(
+  prevGames: readonly GameSummary[],
+  nextGames: readonly GameSummary[],
+): void {
+  if (!state.prefs.notifyFavorites) return;
+  const alerts = detectScoreNotifications(prevGames, nextGames, state.prefs.favoriteTeams);
+  if (alerts.length === 0) return;
+  for (const alert of alerts.slice(0, 2)) {
+    void notify(alert.title, alert.body);
+  }
+  if (alerts.length > 2) {
+    void notify("Live Sports", `+${alerts.length - 2} more favorite game updates`);
+  }
+}
+
+function formatErrorStatus(failed: readonly LeagueId[], anyOk: boolean): string | null {
+  if (failed.length === 0) return null;
+  if (!anyOk) return "Could not reach ESPN scoreboard API";
+  const labels = failed.map((id) => LEAGUE_BY_ID[id].label).join(", ");
+  return `${labels} failed to refresh`;
+}
+
 export async function refreshScores(): Promise<void> {
-  if (fetchInFlight || state.prefs.leagues.length === 0) return;
+  if (state.prefs.leagues.length === 0) return;
+  if (fetchInFlight) {
+    refreshQueued = true;
+    return;
+  }
   fetchInFlight = true;
+  const gen = prefsGeneration;
+  const targetLeagues = [...state.prefs.leagues];
   setState({ loading: true });
 
-  const prevGames = state.games;
-  const results = await Promise.all(state.prefs.leagues.map(fetchLeagueGames));
-  const combined = results.flatMap((r) => r.games);
-  const anyOk = results.some((r) => r.ok);
+  try {
+    const prevGames = state.games;
+    const results = await Promise.all(targetLeagues.map(fetchLeagueGames));
+    if (gen !== prefsGeneration) return;
 
-  const derived = recomputeDerivedGames(combined, state.prefs);
-  setState({
-    loading: false,
-    games: anyOk ? derived.sorted : state.games,
-    liveCardGames: anyOk ? derived.liveCardGames : state.liveCardGames,
-    cardIndex: derived.cardIndex,
-    error: anyOk ? null : "Could not reach ESPN scoreboard API",
-    updatedAt: anyOk ? `Updated ${formatClock(new Date())}` : state.updatedAt,
-  });
+    const failed: LeagueId[] = [];
+    let anyOk = false;
+    for (const r of results) {
+      if (r.ok) {
+        anyOk = true;
+        gamesByLeague = { ...gamesByLeague, [r.league]: r.games };
+      } else {
+        failed.push(r.league);
+      }
+    }
 
-  if (anyOk && state.prefs.notifyFavorites) {
-    const alerts = detectScoreNotifications(
-      prevGames,
-      derived.sorted,
-      state.prefs.favoriteTeams,
-    );
-    for (const alert of alerts.slice(0, 2)) {
-      void notify(alert.title, alert.body);
+    const derived = deriveGameState(state.prefs);
+    setState({
+      loading: false,
+      games: derived.games,
+      liveCardGames: derived.liveCardGames,
+      activeCardGameId: derived.activeCardGameId,
+      staleLeagues: failed,
+      error: formatErrorStatus(failed, anyOk),
+      updatedAt: anyOk ? `Updated ${formatClock(new Date())}` : state.updatedAt,
+    });
+    if (anyOk) emitNotifications(prevGames, derived.games);
+  } finally {
+    fetchInFlight = false;
+    if (state.loading) setState({ loading: false });
+    await reconcileDynamicChrome();
+    if (refreshQueued) {
+      refreshQueued = false;
+      void refreshScores();
+    } else {
+      scheduleNextPoll();
     }
   }
-
-  fetchInFlight = false;
-  await reconcileDynamicChrome();
-  scheduleNextPoll();
 }
 
 export async function bootStore(): Promise<void> {
@@ -254,8 +374,8 @@ export async function bootStore(): Promise<void> {
   setState({
     ready: true,
     prefs: loaded,
-    onboardingOpen: needsSetup,
-    popoverOpen: autoOpenDock,
+    onboardingOpen: state.onboardingOpen || needsSetup,
+    popoverOpen: state.popoverOpen || autoOpenDock,
   });
 
   await reconcileDynamicChrome();
@@ -268,18 +388,22 @@ export function getSnapshot(): StoreSnapshot {
   return state;
 }
 
-export function subscribe(listener: Listener): () => void {
-  listeners.add(listener);
+export function subscribeView(key: string, listener: Listener): () => void {
+  viewListeners.set(key, listener);
   return () => {
-    listeners.delete(listener);
+    if (viewListeners.get(key) === listener) viewListeners.delete(key);
   };
 }
 
 export function togglePopover(): void {
+  if (state.onboardingOpen) {
+    setState({ onboardingOpen: false, popoverOpen: false });
+    void reconcileDynamicChrome();
+    return;
+  }
   if (!state.prefs.onboarded) {
-    const nextOnboarding = !state.onboardingOpen;
-    setState({ onboardingOpen: nextOnboarding, popoverOpen: false });
-    void reconcileDynamicChrome(nextOnboarding);
+    setState({ onboardingOpen: true, popoverOpen: false });
+    void reconcileDynamicChrome(true);
     return;
   }
   const nextOpen = !state.popoverOpen;
@@ -301,29 +425,44 @@ export function openOnboarding(): void {
   void reconcileDynamicChrome(true);
 }
 
-export async function completeOnboarding(nextPrefs: SportsPrefs): Promise<void> {
-  const finalized: SportsPrefs = { ...sanitizePrefs(nextPrefs), onboarded: true };
+export async function completeOnboarding(
+  edits: EditableOnboardingPrefs,
+): Promise<void> {
+  prefsGeneration += 1;
+  const merged = sanitizePrefs({
+    ...state.prefs,
+    ...edits,
+    onboarded: true,
+  });
+  const enabledSet = new Set(merged.leagues);
+  const prunedCache: Partial<Record<LeagueId, GameSummary[]>> = {};
+  for (const league of merged.leagues) {
+    if (gamesByLeague[league]) prunedCache[league] = gamesByLeague[league];
+  }
+  gamesByLeague = prunedCache;
   const validFilter =
-    state.selectedLeague === "all" || finalized.leagues.includes(state.selectedLeague)
+    state.selectedLeague === "all" || enabledSet.has(state.selectedLeague)
       ? state.selectedLeague
       : "all";
-  const derived = recomputeDerivedGames(state.games, finalized);
+  const derived = deriveGameState(merged);
 
   setState({
-    prefs: finalized,
+    prefs: merged,
     onboardingOpen: false,
     popoverOpen: true,
     selectedLeague: validFilter,
-    games: derived.sorted,
+    games: derived.games,
     liveCardGames: derived.liveCardGames,
-    cardIndex: derived.cardIndex,
+    activeCardGameId: derived.activeCardGameId,
+    staleLeagues: state.staleLeagues.filter((id) => enabledSet.has(id)),
   });
-  await persistPrefs(finalized);
+  await persistPrefs(merged);
   await reconcileDynamicChrome();
   void refreshScores();
 }
 
 export async function togglePinGame(gameId: string): Promise<void> {
+  if (state.prefs.placement === "icon-only") return;
   const existing = state.prefs.pinnedGameIds;
   const isManual = existing.includes(gameId);
   const isShownOnCard = state.liveCardGames.some((g) => g.id === gameId);
@@ -336,16 +475,36 @@ export async function togglePinGame(gameId: string): Promise<void> {
     dismissedAutoPins.add(gameId);
   } else {
     dismissedAutoPins.delete(gameId);
-    pinnedGameIds = [...existing, gameId];
+    pinnedGameIds = [...existing, gameId].slice(-24);
   }
+  if (dismissedAutoPins.size > 64) dismissedAutoPins.clear();
 
   const nextPrefs: SportsPrefs = { ...state.prefs, pinnedGameIds };
-  const derived = recomputeDerivedGames(state.games, nextPrefs);
+  const derived = deriveGameState(nextPrefs);
   setState({
     prefs: nextPrefs,
-    games: derived.sorted,
+    games: derived.games,
     liveCardGames: derived.liveCardGames,
-    cardIndex: derived.cardIndex,
+    activeCardGameId: derived.activeCardGameId,
+  });
+  await persistPrefs(nextPrefs);
+  await reconcileDynamicChrome();
+  scheduleNextPoll();
+}
+
+export async function toggleFavoriteTeam(key: string): Promise<void> {
+  const existing = state.prefs.favoriteTeams;
+  const has = existing.includes(key);
+  const favoriteTeams = has
+    ? existing.filter((item) => item !== key)
+    : [...existing, key];
+  const nextPrefs = sanitizePrefs({ ...state.prefs, favoriteTeams });
+  const derived = deriveGameState(nextPrefs);
+  setState({
+    prefs: nextPrefs,
+    games: derived.games,
+    liveCardGames: derived.liveCardGames,
+    activeCardGameId: derived.activeCardGameId,
   });
   await persistPrefs(nextPrefs);
   await reconcileDynamicChrome();
@@ -357,17 +516,27 @@ export function selectLeagueFilter(league: LeagueId | "all"): void {
 }
 
 export function stepCardIndex(delta: number): void {
-  const count = state.liveCardGames.length;
-  if (count <= 1) return;
-  const next = (state.cardIndex + delta + count) % count;
-  setState({ cardIndex: next });
+  const list = state.liveCardGames;
+  if (list.length <= 1) return;
+  const idx = list.findIndex((g) => g.id === state.activeCardGameId);
+  const base = idx === -1 ? 0 : idx;
+  const next = list[(base + delta + list.length) % list.length];
+  setState({ activeCardGameId: next.id });
 }
 
-export async function ensureLeagueTeams(league: LeagueId): Promise<void> {
+export async function ensureLeagueTeams(
+  league: LeagueId,
+  forceRetry = false,
+): Promise<void> {
   if (LEAGUE_BY_ID[league].kind !== "team") return;
-  if (state.teamsByLeague[league] || teamFetchInFlight.has(league)) return;
+  if (!forceRetry && state.teamsByLeague[league]) return;
+  if (teamFetchInFlight.has(league)) return;
   teamFetchInFlight.add(league);
-  setState({ loadingTeamsFor: league });
+  setState({
+    loadingTeams: Array.from(new Set([...state.loadingTeams, league])),
+    teamErrors: state.teamErrors.filter((id) => id !== league),
+  });
+  let ok = false;
   try {
     const res = await fetch(teamsUrl(league), {
       method: "GET",
@@ -377,6 +546,7 @@ export async function ensureLeagueTeams(league: LeagueId): Promise<void> {
     if (res.status >= 200 && res.status < 300 && res.body) {
       const parsed = parseEspnTeams(league, res.body);
       if (parsed.length > 0) {
+        ok = true;
         setState({
           teamsByLeague: { ...state.teamsByLeague, [league]: parsed },
         });
@@ -385,17 +555,20 @@ export async function ensureLeagueTeams(league: LeagueId): Promise<void> {
   } catch {
   } finally {
     teamFetchInFlight.delete(league);
-    if (state.loadingTeamsFor === league) {
-      setState({ loadingTeamsFor: null });
-    }
+    setState({
+      loadingTeams: state.loadingTeams.filter((id) => id !== league),
+      teamErrors: ok
+        ? state.teamErrors.filter((id) => id !== league)
+        : Array.from(new Set([...state.teamErrors, league])),
+    });
   }
 }
 
 export async function openGameInTab(url: string | null): Promise<void> {
-  if (!url) return;
+  if (!url || (!url.startsWith("https://") && !url.startsWith("http://"))) return;
   try {
     await call("apply", { ops: [{ op: "open", url }] });
   } catch {
-    void notify("Live Sports", `Gamecast: ${url}`);
+    void notify("Live Sports", `Could not open Gamecast tab: ${url}`);
   }
 }

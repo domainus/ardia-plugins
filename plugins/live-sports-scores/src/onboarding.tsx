@@ -1,6 +1,6 @@
 import type { ViewContext } from "ardia/ui";
 import { Icon, TextInput } from "ardia/widgets";
-import { filterTeams } from "./espn";
+import { buildFavoriteSet, filterTeams } from "./espn";
 import { LEAGUES, LEAGUE_BY_ID, POPULAR_TEAMS, teamKey } from "./leagues";
 import type {
   FooterCorner,
@@ -9,13 +9,15 @@ import type {
   SportsPrefs,
   TeamOption,
 } from "./leagues";
+import type { EditableOnboardingPrefs } from "./store";
 
 export interface OnboardingProps {
   initialPrefs: SportsPrefs;
   teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
-  loadingTeamsFor: LeagueId | null;
-  onLoadLeagueTeams: (league: LeagueId) => void;
-  onFinish: (prefs: SportsPrefs) => void;
+  loadingTeams: readonly LeagueId[];
+  teamErrors: readonly LeagueId[];
+  onLoadLeagueTeams: (league: LeagueId, forceRetry?: boolean) => void;
+  onFinish: (prefs: EditableOnboardingPrefs) => void;
   onCancel: () => void;
 }
 
@@ -31,7 +33,7 @@ const PLACEMENT_OPTIONS: ReadonlyArray<{
     icon: "sidebar.left",
     title: "Live Card + Icon",
     badge: "Facet-style",
-    desc: "Compact live score card pinned cleanly in your sidebar whenever pinned or starred-team games are live (auto-hides to 0px when idle), plus a footer icon to toggle the full scoreboard.",
+    desc: "Compact live score card anchored cleanly at the bottom of your sidebar right above the footer buttons whenever pinned or starred-team games are live (auto-hides to 0px when idle).",
   },
   {
     id: "icon-only",
@@ -163,7 +165,7 @@ function LeaguesStep(props: {
       <div class="flex flex-row items-center justify-between">
         <div class="text-[11px] text-muted">Select at least one league:</div>
         <div class="text-[11px] text-accent font-semibold whitespace-nowrap shrink-0">
-          {props.selected.length} selected
+          {`${props.selected.length} selected`}
         </div>
       </div>
       <div class="flex flex-col gap-1.5">
@@ -234,15 +236,28 @@ function extractInputText(event: unknown): string {
 function getLeagueRoster(
   league: LeagueId,
   teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>,
+  favoriteTeams: readonly string[],
 ): TeamOption[] {
   const fetched = teamsByLeague[league];
-  if (fetched && fetched.length > 0) return fetched;
-  return (POPULAR_TEAMS[league] ?? []).map((t) => ({
-    league,
-    abbr: t.abbr,
-    name: t.name,
-    fullName: t.name,
-  }));
+  const base: TeamOption[] =
+    fetched && fetched.length > 0
+      ? [...fetched]
+      : (POPULAR_TEAMS[league] ?? []).map((t) => ({
+          league,
+          abbr: t.abbr,
+          name: t.name,
+          fullName: t.name,
+        }));
+  const present = new Set(base.map((t) => teamKey(league, t.abbr)));
+  const prefix = `${league}:`;
+  for (const key of favoriteTeams) {
+    if (!key.startsWith(prefix) || present.has(key)) continue;
+    const abbr = key.slice(prefix.length);
+    if (!abbr) continue;
+    present.add(key);
+    base.push({ league, abbr, name: abbr, fullName: abbr });
+  }
+  return base;
 }
 
 function TeamChipList(props: {
@@ -250,18 +265,34 @@ function TeamChipList(props: {
   roster: readonly TeamOption[];
   query: string;
   loading: boolean;
+  failed: boolean;
   favoriteTeams: readonly string[];
+  onRetry: () => void;
   onToggleTeam: (key: string) => void;
 }) {
-  const starredSet = new Set(props.favoriteTeams);
+  const starredSet = buildFavoriteSet(props.favoriteTeams);
   const filtered = filterTeams(props.roster, props.query, starredSet);
   const visible = filtered.slice(0, MAX_VISIBLE_TEAMS);
   const hiddenCount = filtered.length - visible.length;
 
   if (visible.length === 0) {
     return (
-      <div class="px-3 py-3 rounded-[9px] bg-surface border border-border text-[11px] text-muted text-center">
-        {props.loading ? "Loading teams…" : `No teams match "${props.query.trim()}".`}
+      <div class="flex flex-col items-center gap-2 px-3 py-3 rounded-[9px] bg-surface border border-border">
+        <div class="text-[11px] text-muted text-center">
+          {props.loading
+            ? "Loading teams…"
+            : props.failed
+              ? "Could not load full team directory."
+              : `No teams match "${props.query.trim()}".`}
+        </div>
+        {props.failed ? (
+          <div
+            class="px-2.5 py-1 rounded-[6px] bg-surface-hover border border-border text-[10px] font-medium text-foreground cursor-pointer"
+            onClick={props.onRetry}
+          >
+            Retry
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -287,14 +318,16 @@ function TeamChipList(props: {
                 size={11}
                 color={starred ? "warning" : "muted"}
               />
-              <div class="text-[11px] font-medium text-foreground">{team.name}</div>
+              <div class="text-[11px] font-medium text-foreground whitespace-nowrap">
+                {team.name}
+              </div>
             </div>
           );
         })}
       </div>
       {hiddenCount > 0 ? (
         <div class="text-[10px] text-muted px-0.5">
-          Showing {visible.length} of {filtered.length} teams — search above to filter.
+          {`Showing ${visible.length} of ${filtered.length} teams — search above to filter.`}
         </div>
       ) : null}
     </div>
@@ -306,11 +339,13 @@ function TeamsStep(props: {
   activeLeague: LeagueId;
   query: string;
   teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
-  loadingTeamsFor: LeagueId | null;
+  loadingTeams: readonly LeagueId[];
+  teamErrors: readonly LeagueId[];
   favoriteTeams: readonly string[];
   autoPinFavorites: boolean;
   notifyFavorites: boolean;
   onSelectLeague: (league: LeagueId) => void;
+  onRetryLeague: (league: LeagueId) => void;
   onQueryChange: (value: string) => void;
   onToggleTeam: (key: string) => void;
   onToggleAutoPin: () => void;
@@ -321,16 +356,17 @@ function TeamsStep(props: {
     ? props.activeLeague
     : teamLeagues[0];
   const roster = currentLeague
-    ? getLeagueRoster(currentLeague, props.teamsByLeague)
+    ? getLeagueRoster(currentLeague, props.teamsByLeague, props.favoriteTeams)
     : [];
-  const loading = currentLeague !== undefined && props.loadingTeamsFor === currentLeague;
+  const loading = currentLeague !== undefined && props.loadingTeams.includes(currentLeague);
+  const failed = currentLeague !== undefined && props.teamErrors.includes(currentLeague);
 
   return (
     <div class="flex flex-col gap-3">
       <div class="flex flex-row items-center justify-between gap-2">
         <div class="text-[11px] text-muted">Star favorite teams (optional):</div>
         <div class="text-[11px] text-accent font-semibold whitespace-nowrap shrink-0">
-          {props.favoriteTeams.length} starred
+          {`${props.favoriteTeams.length} starred`}
         </div>
       </div>
 
@@ -344,8 +380,8 @@ function TeamsStep(props: {
                   key={id}
                   class={
                     isCurrent
-                      ? "px-2.5 py-1 rounded-[7px] bg-surface-hover border border-accent text-[11px] font-semibold text-foreground cursor-pointer"
-                      : "px-2.5 py-1 rounded-[7px] bg-surface border border-border text-[11px] text-muted hover:bg-surface-hover cursor-pointer"
+                      ? "px-2.5 py-1 rounded-[7px] bg-surface-hover border border-accent text-[11px] font-semibold text-foreground whitespace-nowrap cursor-pointer"
+                      : "px-2.5 py-1 rounded-[7px] bg-surface border border-border text-[11px] text-muted hover:bg-surface-hover whitespace-nowrap cursor-pointer"
                   }
                   onClick={() => props.onSelectLeague(id)}
                 >
@@ -377,7 +413,9 @@ function TeamsStep(props: {
             roster={roster}
             query={props.query}
             loading={loading}
+            failed={failed}
             favoriteTeams={props.favoriteTeams}
+            onRetry={() => props.onRetryLeague(currentLeague)}
             onToggleTeam={props.onToggleTeam}
           />
         </div>
@@ -387,25 +425,34 @@ function TeamsStep(props: {
         </div>
       )}
 
-      <div class="flex flex-col gap-1.5 pt-1">
-        <ToggleRow
-          label="Auto-pin live favorite games to sidebar card"
-          checked={props.autoPinFavorites}
-          onToggle={props.onToggleAutoPin}
-        />
-        <ToggleRow
-          label="Notify on favorite game kickoff & final"
-          checked={props.notifyFavorites}
-          onToggle={props.onToggleNotify}
-        />
-      </div>
+      {teamLeagues.length > 0 ? (
+        <div class="flex flex-col gap-1.5 pt-1">
+          <ToggleRow
+            label="Auto-pin live favorite games to footer card"
+            checked={props.autoPinFavorites}
+            onToggle={props.onToggleAutoPin}
+          />
+          <ToggleRow
+            label="Notify on favorite game kickoff & final"
+            checked={props.notifyFavorites}
+            onToggle={props.onToggleNotify}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
   const [step, setStep] = cx.useState<number>(0);
-  const [draft, setDraft] = cx.useState<SportsPrefs>(() => ({ ...props.initialPrefs }));
+  const [draft, setDraft] = cx.useState<EditableOnboardingPrefs>(() => ({
+    placement: props.initialPrefs.placement,
+    footerCorner: props.initialPrefs.footerCorner,
+    leagues: [...props.initialPrefs.leagues],
+    favoriteTeams: [...props.initialPrefs.favoriteTeams],
+    autoPinFavorites: props.initialPrefs.autoPinFavorites,
+    notifyFavorites: props.initialPrefs.notifyFavorites,
+  }));
   const [teamTab, setTeamTab] = cx.useState<LeagueId>(
     () => props.initialPrefs.leagues[0] ?? "nfl",
   );
@@ -418,13 +465,13 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
   function selectTeamLeague(league: LeagueId): void {
     setTeamTab(league);
     setTeamQuery("");
-    props.onLoadLeagueTeams(league);
+    props.onLoadLeagueTeams(league, false);
   }
 
   function handleNext(): void {
     if (!canAdvance) return;
     if (isLast) {
-      props.onFinish({ ...draft, onboarded: true });
+      props.onFinish(draft);
       return;
     }
     const nextStep = step + 1;
@@ -479,11 +526,13 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
             activeLeague={teamTab}
             query={teamQuery}
             teamsByLeague={props.teamsByLeague}
-            loadingTeamsFor={props.loadingTeamsFor}
+            loadingTeams={props.loadingTeams}
+            teamErrors={props.teamErrors}
             favoriteTeams={draft.favoriteTeams}
             autoPinFavorites={draft.autoPinFavorites}
             notifyFavorites={draft.notifyFavorites}
             onSelectLeague={selectTeamLeague}
+            onRetryLeague={(league) => props.onLoadLeagueTeams(league, true)}
             onQueryChange={setTeamQuery}
             onToggleTeam={(key) =>
               setDraft((d) => ({

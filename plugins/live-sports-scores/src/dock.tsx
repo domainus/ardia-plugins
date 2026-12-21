@@ -10,7 +10,8 @@ import {
   openOnboarding,
   refreshScores,
   selectLeagueFilter,
-  subscribe,
+  subscribeView,
+  toggleFavoriteTeam,
   togglePinGame,
 } from "./store";
 
@@ -20,7 +21,7 @@ export default function LiveSportsDock(_props: unknown, cx: ViewContext) {
 
   if (!subRef.current) {
     subRef.current = true;
-    subscribe(() => setSnap(getSnapshot()));
+    subscribeView("dock", () => setSnap(getSnapshot()));
   }
 
   if (snap.onboardingOpen) {
@@ -28,9 +29,10 @@ export default function LiveSportsDock(_props: unknown, cx: ViewContext) {
       <OnboardingWizard
         initialPrefs={snap.prefs}
         teamsByLeague={snap.teamsByLeague}
-        loadingTeamsFor={snap.loadingTeamsFor}
-        onLoadLeagueTeams={(league) => void ensureLeagueTeams(league)}
-        onFinish={(next) => void completeOnboarding(next)}
+        loadingTeams={snap.loadingTeams}
+        teamErrors={snap.teamErrors}
+        onLoadLeagueTeams={(league, retry) => void ensureLeagueTeams(league, retry)}
+        onFinish={(edits) => void completeOnboarding(edits)}
         onCancel={closeOverlays}
       />
     );
@@ -41,6 +43,7 @@ export default function LiveSportsDock(_props: unknown, cx: ViewContext) {
       snap={snap}
       onSelectLeague={selectLeagueFilter}
       onTogglePin={(id) => void togglePinGame(id)}
+      onToggleFavoriteTeam={(key) => void toggleFavoriteTeam(key)}
       onOpenGame={(url) => void openGameInTab(url)}
       onRefresh={() => void refreshScores()}
       onOpenSetup={openOnboarding}

@@ -1,4 +1,4 @@
-import { LEAGUE_BY_ID, teamKey } from "./leagues";
+import { LEAGUE_BY_ID, normalizeTeamKey, teamKey } from "./leagues";
 import type {
   GamePhase,
   GameSummary,
@@ -15,14 +15,23 @@ export const POLL_OPEN_IDLE_MS = 60_000;
 export const POLL_PRE_BG_MS = 300_000;
 export const POLL_IDLE_BG_MS = 900_000;
 
+const SPECIAL_PREGAME_RE = /\b(tbd|postponed|ppd|canceled|cancelled|suspended|delayed|rain)\b/i;
+
 interface RawEspnLink {
   href?: string;
+  rel?: string[];
+}
+
+interface RawEspnScoreObj {
+  displayValue?: string;
+  value?: number;
 }
 
 interface RawEspnCompetitor {
   homeAway?: string;
-  score?: string;
+  score?: string | number | RawEspnScoreObj;
   winner?: boolean;
+  order?: number;
   team?: { abbreviation?: string; shortDisplayName?: string; displayName?: string };
   athlete?: { shortName?: string; displayName?: string };
   records?: Array<{ summary?: string }>;
@@ -30,9 +39,13 @@ interface RawEspnCompetitor {
 
 interface RawEspnCompetition {
   status?: {
+    displayClock?: string;
+    period?: number;
     type?: {
+      name?: string;
       state?: string;
       shortDetail?: string;
+      detail?: string;
       description?: string;
     };
   };
@@ -47,6 +60,11 @@ interface RawEspnEvent {
   shortName?: string;
   links?: RawEspnLink[];
   competitions?: RawEspnCompetition[];
+}
+
+export interface ScoreboardParseResult {
+  ok: boolean;
+  games: GameSummary[];
 }
 
 export function scoreboardUrl(league: LeagueId): string {
@@ -67,29 +85,40 @@ function readString(val: unknown): string {
   return typeof val === "string" ? val.trim() : "";
 }
 
+function readScore(val: RawEspnCompetitor["score"]): string {
+  if (typeof val === "string") return val.trim() || "0";
+  if (typeof val === "number" && Number.isFinite(val)) return String(val);
+  if (val && typeof val === "object") {
+    const dv = readString(val.displayValue);
+    if (dv) return dv;
+    if (typeof val.value === "number" && Number.isFinite(val.value)) return String(val.value);
+  }
+  return "0";
+}
+
 function parseTeamSide(comp: RawEspnCompetitor | undefined): TeamSide | null {
-  if (!comp) return null;
-  const team = comp.team ?? {};
+  if (!comp || typeof comp !== "object") return null;
+  const team = comp.team && typeof comp.team === "object" ? comp.team : {};
   const abbr = readString(team.abbreviation).toUpperCase();
   const rawName = readString(team.shortDisplayName) || readString(team.displayName);
   const name = rawName || abbr;
   if (!abbr && !name) return null;
-  const firstRecord = comp.records?.[0];
+  const firstRecord = Array.isArray(comp.records) ? comp.records[0] : undefined;
   return {
     abbr: abbr || name.slice(0, 4).toUpperCase(),
     name,
-    score: readString(comp.score) || "0",
+    score: readScore(comp.score),
     record: readString(firstRecord?.summary),
-    winner: Boolean(comp.winner),
+    winner: comp.winner === true,
   };
 }
 
 function extractEventLines(comp: RawEspnCompetition): string[] {
-  const competitors = comp.competitors ?? [];
-  const names = competitors
+  const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+  const ordered = [...competitors].sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  const names = ordered
     .slice(0, 4)
-    .map((c) => c.athlete?.shortName ?? c.athlete?.displayName ?? c.team?.shortDisplayName ?? "")
-    .map((s) => s.trim())
+    .map((c) => readString(c.athlete?.shortName) || readString(c.athlete?.displayName) || readString(c.team?.shortDisplayName))
     .filter(Boolean);
   if (names.length === 0) return [];
   if (names.length === 2) return [`${names[0]} vs ${names[1]}`];
@@ -97,41 +126,111 @@ function extractEventLines(comp: RawEspnCompetition): string[] {
 }
 
 function extractBroadcast(comp: RawEspnCompetition): string | null {
-  const first = comp.broadcasts?.[0]?.names?.[0]?.trim();
-  return first ? first : null;
+  if (!Array.isArray(comp.broadcasts)) return null;
+  const first = comp.broadcasts[0];
+  const name = Array.isArray(first?.names) ? readString(first.names[0]) : "";
+  return name || null;
 }
 
 function findHomeAway(competitors: readonly RawEspnCompetitor[]): {
   homeRaw: RawEspnCompetitor | undefined;
   awayRaw: RawEspnCompetitor | undefined;
 } {
-  const homeRaw = competitors.find((c) => c.homeAway === "home") ?? competitors[0];
-  const awayRaw = competitors.find((c) => c.homeAway === "away") ?? competitors[1];
-  return { homeRaw, awayRaw };
+  const homeIdx = competitors.findIndex((c) => c?.homeAway === "home");
+  const awayIdx = competitors.findIndex((c) => c?.homeAway === "away");
+  if (homeIdx !== -1 && awayIdx !== -1 && homeIdx !== awayIdx) {
+    return { homeRaw: competitors[homeIdx], awayRaw: competitors[awayIdx] };
+  }
+  if (homeIdx !== -1) {
+    const other = competitors.find((_, idx) => idx !== homeIdx);
+    return { homeRaw: competitors[homeIdx], awayRaw: other };
+  }
+  if (awayIdx !== -1) {
+    const other = competitors.find((_, idx) => idx !== awayIdx);
+    return { homeRaw: other, awayRaw: competitors[awayIdx] };
+  }
+  return { homeRaw: competitors[0], awayRaw: competitors[1] };
 }
 
-function parseStatusInfo(comp: RawEspnCompetition): { phase: GamePhase; text: string } {
+function formatLocalStartTime(startMs: number, fallback: string, nowMs = Date.now()): string {
+  if (!Number.isFinite(startMs) || startMs <= 0) return fallback.replace(" - ", " · ");
+  const d = new Date(startMs);
+  const now = new Date(nowMs);
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const hours24 = d.getHours();
+  const suffix = hours24 >= 12 ? "PM" : "AM";
+  const hours12 = hours24 % 12 || 12;
+  const mins = String(d.getMinutes()).padStart(2, "0");
+  const timePart = `${hours12}:${mins} ${suffix}`;
+  if (sameDay) return `Today · ${timePart}`;
+  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return `${dayNames[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()} · ${timePart}`;
+}
+
+function isSpecialStatus(raw: string, statusName: string): boolean {
+  return SPECIAL_PREGAME_RE.test(raw) || SPECIAL_PREGAME_RE.test(statusName);
+}
+
+function resolveRawStatusText(comp: RawEspnCompetition): string {
   const st = comp.status?.type;
-  const text = readString(st?.shortDetail) || readString(st?.description) || "Scheduled";
-  return { phase: mapEspnPhase(st?.state), text };
+  const direct = readString(st?.shortDetail) || readString(st?.detail);
+  if (direct) return direct;
+  const clock = readString(comp.status?.displayClock);
+  if (clock && comp.status?.period) return `P${comp.status.period} · ${clock}`;
+  return readString(st?.description) || "Scheduled";
+}
+
+function parseStatusInfo(
+  comp: RawEspnCompetition,
+  startMs: number,
+): { phase: GamePhase; text: string } {
+  const st = comp.status?.type;
+  const phase = mapEspnPhase(st?.state);
+  const raw = resolveRawStatusText(comp);
+  const statusName = readString(st?.name);
+  if (phase === "pre" && startMs > 0 && !isSpecialStatus(raw, statusName)) {
+    return { phase, text: formatLocalStartTime(startMs, raw) };
+  }
+  return { phase, text: raw.replace(" - ", " · ") };
 }
 
 function parseStartTime(dateText: string | undefined): number {
-  const parsed = dateText ? Date.parse(dateText) : 0;
-  return Number.isFinite(parsed) ? parsed : 0;
+  const parsed = dateText ? Date.parse(dateText) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function pickGameUrl(links: RawEspnLink[] | undefined): string | null {
+  if (!Array.isArray(links)) return null;
+  const preferred = links.find((l) =>
+    Array.isArray(l?.rel) &&
+    l.rel.some((r) => r === "summary" || r === "gamecast" || r === "boxscore"),
+  );
+  const href = readString(preferred?.href) || readString(links[0]?.href);
+  return href.startsWith("https://") || href.startsWith("http://") ? href : null;
+}
+
+function pickCompetition(raw: RawEspnEvent): RawEspnCompetition | null {
+  if (!Array.isArray(raw.competitions) || raw.competitions.length === 0) return null;
+  const live = raw.competitions.find((c) => c?.status?.type?.state === "in");
+  return live ?? raw.competitions[0] ?? null;
 }
 
 function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | null {
-  const comp = raw.competitions?.[0];
-  if (!raw.id || !comp) return null;
+  if (!raw || typeof raw !== "object" || !readString(raw.id)) return null;
+  const comp = pickCompetition(raw);
+  if (!comp) return null;
 
   const cfg = LEAGUE_BY_ID[league];
-  const { homeRaw, awayRaw } = findHomeAway(comp.competitors ?? []);
-  const status = parseStatusInfo(comp);
-  const firstLink = raw.links?.[0];
+  const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+  const { homeRaw, awayRaw } = findHomeAway(competitors);
+  const startTimeMs = parseStartTime(raw.date);
+  const status = parseStatusInfo(comp, startTimeMs);
 
   return {
-    id: `${league}:${raw.id}`,
+    id: `${league}:${readString(raw.id)}`,
     league,
     leagueLabel: cfg.label,
     kind: cfg.kind,
@@ -142,70 +241,53 @@ function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | nu
     home: cfg.kind === "team" ? parseTeamSide(homeRaw) : null,
     eventLines: cfg.kind === "event" ? extractEventLines(comp) : [],
     broadcast: extractBroadcast(comp),
-    url: firstLink?.href ?? null,
-    startTimeMs: parseStartTime(raw.date),
+    url: pickGameUrl(raw.links),
+    startTimeMs,
   };
 }
 
-export function parseEspnScoreboard(league: LeagueId, jsonText: string): GameSummary[] {
-  let parsed: { events?: RawEspnEvent[] };
+export function parseEspnScoreboardStrict(
+  league: LeagueId,
+  jsonText: string,
+): ScoreboardParseResult {
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonText) as { events?: RawEspnEvent[] };
+    parsed = JSON.parse(jsonText);
   } catch {
-    return [];
+    return { ok: false, games: [] };
   }
-  const events = Array.isArray(parsed.events) ? parsed.events : [];
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, games: [] };
+  }
+  const events = (parsed as { events?: unknown }).events;
+  if (events !== undefined && !Array.isArray(events)) {
+    return { ok: false, games: [] };
+  }
   const out: GameSummary[] = [];
-  for (const event of events) {
+  for (const event of (events as RawEspnEvent[] | undefined) ?? []) {
     const summary = parseSingleEvent(league, event);
     if (summary) out.push(summary);
+  }
+  return { ok: true, games: out };
+}
+
+export function parseEspnScoreboard(league: LeagueId, jsonText: string): GameSummary[] {
+  return parseEspnScoreboardStrict(league, jsonText).games;
+}
+
+export function buildFavoriteSet(favorites: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const key of favorites) {
+    const norm = normalizeTeamKey(key);
+    if (norm) out.add(norm);
   }
   return out;
 }
 
-const ABBR_ALIASES: Record<string, string> = {
-  WAS: "WSH",
-  JAC: "JAX",
-  LA: "LAR",
-  SFO: "SF",
-  TBB: "TB",
-  GBP: "GB",
-  NEP: "NE",
-  NOS: "NO",
-  KCC: "KC",
-  LVR: "LV",
-};
-
-function canonicalAbbr(abbr: string): string {
-  const upper = abbr.trim().toUpperCase();
-  return ABBR_ALIASES[upper] ?? upper;
-}
-
-function buildFavoriteLookup(favorites: ReadonlySet<string>): Set<string> {
-  const expanded = new Set<string>();
-  for (const key of favorites) {
-    expanded.add(key);
-    const sep = key.indexOf(":");
-    if (sep > 0) {
-      const league = key.slice(0, sep);
-      const abbr = key.slice(sep + 1);
-      expanded.add(`${league}:${canonicalAbbr(abbr)}`);
-    }
-  }
-  return expanded;
-}
-
 export function isFavoriteGame(game: GameSummary, favorites: ReadonlySet<string>): boolean {
   if (favorites.size === 0 || game.kind !== "team") return false;
-  const lookup = buildFavoriteLookup(favorites);
-  const awayMatch =
-    game.away !== null &&
-    (lookup.has(teamKey(game.league, game.away.abbr)) ||
-      lookup.has(teamKey(game.league, canonicalAbbr(game.away.abbr))));
-  const homeMatch =
-    game.home !== null &&
-    (lookup.has(teamKey(game.league, game.home.abbr)) ||
-      lookup.has(teamKey(game.league, canonicalAbbr(game.home.abbr))));
+  const awayMatch = game.away !== null && favorites.has(teamKey(game.league, game.away.abbr));
+  const homeMatch = game.home !== null && favorites.has(teamKey(game.league, game.home.abbr));
   return awayMatch || homeMatch;
 }
 
@@ -215,12 +297,16 @@ function phaseRank(phase: GamePhase): number {
   return 2;
 }
 
+function sortableTime(startTimeMs: number): number {
+  return startTimeMs > 0 ? startTimeMs : Number.MAX_SAFE_INTEGER;
+}
+
 export function sortGames(
   games: readonly GameSummary[],
   favoriteTeams: readonly string[],
   pinnedIds: readonly string[],
 ): GameSummary[] {
-  const favSet = new Set(favoriteTeams);
+  const favSet = buildFavoriteSet(favoriteTeams);
   const pinSet = new Set(pinnedIds);
 
   return [...games].sort((a, b) => {
@@ -234,7 +320,7 @@ export function sortGames(
       Number(isFavoriteGame(b, favSet)) - Number(isFavoriteGame(a, favSet));
     if (favDiff !== 0) return favDiff;
 
-    return a.startTimeMs - b.startTimeMs;
+    return sortableTime(a.startTimeMs) - sortableTime(b.startTimeMs);
   });
 }
 
@@ -243,24 +329,29 @@ export function selectActiveLiveCardGames(
   prefs: SportsPrefs,
   dismissedIds: ReadonlySet<string> = new Set(),
 ): GameSummary[] {
+  if (prefs.placement === "icon-only") return [];
   const pinSet = new Set(prefs.pinnedGameIds);
-  const favSet = new Set(prefs.favoriteTeams);
-  const selected: GameSummary[] = [];
+  const favSet = buildFavoriteSet(prefs.favoriteTeams);
+  const manual: GameSummary[] = [];
+  const autoFav: GameSummary[] = [];
   const seen = new Set<string>();
 
   for (const game of games) {
-    const manuallyPinned = pinSet.has(game.id);
-    const autoPinnedFav =
+    if (seen.has(game.id)) continue;
+    if (pinSet.has(game.id)) {
+      seen.add(game.id);
+      manual.push(game);
+    } else if (
       prefs.autoPinFavorites &&
       game.phase === "live" &&
       !dismissedIds.has(game.id) &&
-      isFavoriteGame(game, favSet);
-    if ((manuallyPinned || autoPinnedFav) && !seen.has(game.id)) {
+      isFavoriteGame(game, favSet)
+    ) {
       seen.add(game.id);
-      selected.push(game);
+      autoFav.push(game);
     }
   }
-  return selected.slice(0, 6);
+  return [...manual, ...autoFav].slice(0, 8);
 }
 
 export function computePollDelayMs(
@@ -294,7 +385,7 @@ export function detectScoreNotifications(
   favoriteTeams: readonly string[],
 ): ScoreAlert[] {
   if (prevGames.length === 0 || favoriteTeams.length === 0) return [];
-  const favSet = new Set(favoriteTeams);
+  const favSet = buildFavoriteSet(favoriteTeams);
   const prevById = new Map(prevGames.map((g) => [g.id, g]));
   const alerts: ScoreAlert[] = [];
 
@@ -307,7 +398,7 @@ export function detectScoreNotifications(
         title: `${next.leagueLabel} Live Now`,
         body: `${formatGameHeadline(next)} · ${next.statusText}`,
       });
-    } else if (prev.phase === "live" && next.phase === "post") {
+    } else if ((prev.phase === "live" || prev.phase === "pre") && next.phase === "post") {
       alerts.push({
         title: `${next.leagueLabel} Final`,
         body: formatGameHeadline(next),
@@ -341,17 +432,9 @@ interface RawEspnTeamItem {
   };
 }
 
-interface RawEspnTeamsPayload {
-  sports?: Array<{
-    leagues?: Array<{
-      teams?: RawEspnTeamItem[];
-    }>;
-  }>;
-}
-
 function toTeamOption(league: LeagueId, item: RawEspnTeamItem): TeamOption | null {
-  const team = item.team;
-  if (!team) return null;
+  const team = item?.team;
+  if (!team || typeof team !== "object") return null;
   const abbr = readString(team.abbreviation).toUpperCase();
   const fullName = readString(team.displayName);
   const name = readString(team.shortDisplayName) || fullName || abbr;
@@ -359,20 +442,30 @@ function toTeamOption(league: LeagueId, item: RawEspnTeamItem): TeamOption | nul
   return { league, abbr, name, fullName: fullName || name };
 }
 
+function extractRawTeamsList(parsed: unknown): RawEspnTeamItem[] {
+  if (!parsed || typeof parsed !== "object") return [];
+  const sports = (
+    parsed as { sports?: Array<{ leagues?: Array<{ teams?: RawEspnTeamItem[] }> }> }
+  ).sports;
+  const list = sports?.[0]?.leagues?.[0]?.teams;
+  return Array.isArray(list) ? list : [];
+}
+
 export function parseEspnTeams(league: LeagueId, jsonText: string): TeamOption[] {
-  let parsed: RawEspnTeamsPayload;
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonText) as RawEspnTeamsPayload;
+    parsed = JSON.parse(jsonText);
   } catch {
     return [];
   }
-  const rawList = parsed.sports?.[0]?.leagues?.[0]?.teams ?? [];
   const seen = new Set<string>();
   const out: TeamOption[] = [];
-  for (const item of rawList) {
+  for (const item of extractRawTeamsList(parsed)) {
     const opt = toTeamOption(league, item);
-    if (!opt || seen.has(opt.abbr)) continue;
-    seen.add(opt.abbr);
+    if (!opt) continue;
+    const key = teamKey(league, opt.abbr);
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push(opt);
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -388,11 +481,12 @@ export function filterTeams(
   query: string,
   starredKeys: ReadonlySet<string>,
 ): TeamOption[] {
+  const normalizedStarred = buildFavoriteSet(Array.from(starredKeys));
   const needle = query.trim().toLowerCase();
   const matched = needle ? teams.filter((t) => teamMatchesQuery(t, needle)) : [...teams];
   return matched.sort((a, b) => {
-    const aStar = starredKeys.has(teamKey(a.league, a.abbr));
-    const bStar = starredKeys.has(teamKey(b.league, b.abbr));
+    const aStar = normalizedStarred.has(teamKey(a.league, a.abbr));
+    const bStar = normalizedStarred.has(teamKey(b.league, b.abbr));
     if (aStar !== bStar) return aStar ? -1 : 1;
     return a.name.localeCompare(b.name);
   });

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "fs";
+import { join, resolve } from "path";
+import ts from "typescript";
 import {
   POLL_IDLE_BG_MS,
   POLL_LIVE_MS,
@@ -9,6 +12,7 @@ import {
   detectScoreNotifications,
   filterTeams,
   parseEspnScoreboard,
+  parseEspnScoreboardStrict,
   parseEspnTeams,
   scoreboardUrl,
   selectActiveLiveCardGames,
@@ -17,6 +21,7 @@ import {
 } from "../plugins/live-sports-scores/src/espn";
 import {
   DEFAULT_PREFS,
+  isValidLeagueId,
   sanitizePrefs,
   teamKey,
 } from "../plugins/live-sports-scores/src/leagues";
@@ -200,7 +205,7 @@ describe("live-sports-scores ESPN parser & helpers", () => {
       autoPinFavorites: true,
     };
     const active = selectActiveLiveCardGames(games, prefs);
-    expect(active.map((g) => g.id)).toEqual(["nba:4017001", "nba:4017002"]);
+    expect(active.map((g) => g.id)).toEqual(["nba:4017002", "nba:4017001"]);
 
     const manualOnly = selectActiveLiveCardGames(games, {
       ...prefs,
@@ -320,5 +325,106 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     expect(
       selectActiveLiveCardGames([wshGame], prefs, new Set(["nfl:999"])).map((g) => g.id),
     ).toEqual([]);
+    expect(
+      selectActiveLiveCardGames([wshGame], { ...prefs, placement: "icon-only" }),
+    ).toEqual([]);
+  });
+
+  test("handles numeric/object scores, partial homeAway, postponed status, and malformed payloads", () => {
+    const edgeJson = JSON.stringify({
+      events: [
+        null,
+        {
+          id: "5001",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "DEN @ SEA",
+          links: [
+            { href: "https://www.espn.com/video/123", rel: ["video"] },
+            { href: "https://www.espn.com/nfl/game/_/gameId/5001", rel: ["summary"] },
+          ],
+          competitions: [
+            {
+              status: { type: { state: "in", shortDetail: "OT · 4:10" } },
+              competitors: [
+                { homeAway: "away", score: 24, team: { abbreviation: "DEN", shortDisplayName: "Broncos" } },
+                { score: { displayValue: "21" }, team: { abbreviation: "SEA", shortDisplayName: "Seahawks" } },
+              ],
+            },
+          ],
+        },
+        {
+          id: "5002",
+          date: "2026-12-21T21:00:00Z",
+          shortName: "CHI @ GB",
+          competitions: [
+            {
+              status: { type: { state: "pre", name: "STATUS_POSTPONED", shortDetail: "Postponed" } },
+              competitors: [
+                { homeAway: "home", team: { abbreviation: "GB", shortDisplayName: "Packers" } },
+                { homeAway: "away", team: { abbreviation: "CHI", shortDisplayName: "Bears" } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const res = parseEspnScoreboardStrict("nfl", edgeJson);
+    expect(res.ok).toBe(true);
+    expect(res.games).toHaveLength(2);
+    expect(res.games[0].away?.abbr).toBe("DEN");
+    expect(res.games[0].away?.score).toBe("24");
+    expect(res.games[0].home?.abbr).toBe("SEA");
+    expect(res.games[0].home?.score).toBe("21");
+    expect(res.games[0].url).toBe("https://www.espn.com/nfl/game/_/gameId/5001");
+    expect(res.games[1].statusText).toBe("Postponed");
+
+    expect(parseEspnScoreboardStrict("nfl", "null").ok).toBe(false);
+    expect(parseEspnScoreboardStrict("nfl", JSON.stringify({ events: "bad" })).ok).toBe(false);
+  });
+
+  test("rejects inherited prototype keys and string booleans in preferences", () => {
+    expect(isValidLeagueId("toString")).toBe(false);
+    expect(isValidLeagueId("__proto__")).toBe(false);
+    const cleaned = sanitizePrefs({
+      onboarded: "false",
+      leagues: ["toString", "nba"],
+      favoriteTeams: ["nfl:was", "nfl:WSH", "bad-key"],
+    });
+    expect(cleaned.onboarded).toBe(false);
+    expect(cleaned.leagues).toEqual(["nba"]);
+    expect(cleaned.favoriteTeams).toEqual(["nfl:WSH"]);
+  });
+
+  test("AST guard: no <div> contains mixed primitive text + expression children (GPUI vertical-stack trap)", () => {
+    const srcDir = resolve(import.meta.dir, "../plugins/live-sports-scores/src");
+    const tsxFiles = readdirSync(srcDir).filter((f) => f.endsWith(".tsx"));
+    const violations: string[] = [];
+
+    for (const file of tsxFiles) {
+      const fullPath = join(srcDir, file);
+      const source = ts.createSourceFile(
+        fullPath,
+        readFileSync(fullPath, "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX,
+      );
+      const visit = (node: ts.Node): void => {
+        if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "div") {
+          const nonEmptyText = node.children.filter(
+            (c) => ts.isJsxText(c) && c.getText(source).trim().length > 0,
+          );
+          const exprs = node.children.filter((c) => ts.isJsxExpression(c) && c.expression);
+          if (nonEmptyText.length > 0 && exprs.length > 0) {
+            const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+            violations.push(`${file}:${line + 1}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+
+    expect(violations).toEqual([]);
   });
 });

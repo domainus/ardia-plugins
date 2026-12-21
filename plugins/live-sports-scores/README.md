@@ -1,4 +1,4 @@
-# Live Sports Scores (`v1.3.0`)
+# Live Sports Scores (`v1.4.0`)
 
 Facet-style live sports scores in Ardia Browser's sidebar with a guided first-run onboarding wizard, dynamic placement switching, multi-league coverage, and zero API keys required.
 
@@ -7,9 +7,9 @@ Facet-style live sports scores in Ardia Browser's sidebar with a guided first-ru
 The first time you enable **Live Sports Scores**, a 3-step setup panel opens automatically in a dedicated right-side Ardia dock window (completely clear of your sidebar tabs, with solid opaque contrast):
 
 1. **Placement & Footer Slot:**
-   - **Live Card + Icon *(Facet-style)*** — Dynamically mounts a compact Live Activity card in `sidebar.footer` whenever pinned or live favorite games are active, and unregisters it (`0px` height) when idle.
-   - **Icon + Popover Only** — Adds only a native `28×28` `sportscourt` icon button with a subtle live dot; click anytime for the scrollable scoreboard popover.
-   - **Right Dock + Icon** — Dynamically mounts a full-height scoreboard dock on the right edge (`registerDock`) beside your active page.
+   - **Live Card + Icon *(Facet-style)*** — Dynamically layers a compact Live Activity score card cleanly above the sidebar footer (`sidebar.layout`, `bottom-[46px]`) whenever pinned or starred-team games are live, leaving Downloads/Space dots/Sports/Sync buttons completely untouched and auto-hiding to `0px` when idle.
+   - **Icon + Side Panel Only** — Adds only a native `28×28` `sportscourt` icon button with a subtle live indicator dot; click anytime to toggle the right-side scoreboard panel.
+   - **Always-Open Right Dock** — Keeps the full-height right-edge scoreboard dock (`registerDock`) open beside your pages automatically.
    - Choose whether the footer icon sits **Beside Sync** (`right-[32px]`) or **Far Right** (`right-[0px]`).
 2. **Leagues:** Multi-select across **NFL, NBA, NHL, MLB, Premier League (EPL), Champions League (UCL), MLS, NCAAF, NCAAB, UFC, and Formula 1**.
 3. **Favorite Teams & Alerts:** Star favorite teams per league, toggle **Auto-pin live favorite games to sidebar card**, and optionally enable **Kickoff & Final** notifications.

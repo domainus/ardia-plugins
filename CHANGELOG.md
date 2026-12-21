@@ -2,6 +2,14 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.10.0] - 2026-12-21
+### Fixed & Polished
+- **`live-sports-scores` (`v1.4.0`) — Full QA & Visual Polish Pass (with GPT-6.3 Astra):**
+  - **Footer Live Activity card (`sidebar.layout`, `bottom-[46px]`):** Anchored cleanly at the bottom of the sidebar with `10px` vertical clearance above the Downloads / Space dots / Sports / Sync footer row — zero Downloads clipping and zero icon overlap.
+  - **Eliminated all GPUI multi-child `<div>` vertical text-wrap bugs** (`1 LIVE`, `0 starred`, `3 selected`, `1/2`, `Showing X of Y`) and added a permanent TypeScript AST regression test so they cannot recur.
+  - **Scoreboard UX & visual polish:** Direct 1-click Star/Unstar team toggle on every matchup row, distinct resting vs hover card surfaces, subtle card header dividers, local-timezone pre-game start times (`Today · 6:15 PM`), proper tie/winner emphasis, single clear error/retry banner, and placement-aware footer hints.
+  - **Hardened store lifecycle & ESPN parser:** Serialized `registerSlot`/`registerDock`/`unregister` reconciliation (zero duplicate docks/cards), generation-gated refreshes (stale in-flight league fetches can no longer overwrite new preferences), per-league cache retention on partial API failures, keyed view subscriptions (zero closure leaks), onboarding draft merge (preserves concurrent manual pins), numeric/object score support, distinct home/away fallback, postponed/delayed status preservation, and prototype-safe league validation.
+
 ## [v1.9.0] - 2026-12-21
 ### Added
 - **`ai-smart-rename` (`v1.3.0`):**

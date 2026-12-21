@@ -227,12 +227,40 @@ export const POPULAR_TEAMS: Partial<Record<LeagueId, Array<{ abbr: string; name:
   ],
 };
 
+const ABBR_ALIASES: Record<string, string> = {
+  WAS: "WSH",
+  JAC: "JAX",
+  LA: "LAR",
+  SFO: "SF",
+  TBB: "TB",
+  GBP: "GB",
+  NEP: "NE",
+  NOS: "NO",
+  KCC: "KC",
+  LVR: "LV",
+};
+
+export function canonicalAbbr(abbr: string): string {
+  const upper = abbr.trim().toUpperCase();
+  return Object.hasOwn(ABBR_ALIASES, upper) ? ABBR_ALIASES[upper] : upper;
+}
+
 export function teamKey(league: LeagueId, abbr: string): string {
-  return `${league}:${abbr.toUpperCase()}`;
+  return `${league}:${canonicalAbbr(abbr)}`;
+}
+
+export function normalizeTeamKey(raw: string): string | null {
+  const trimmed = raw.trim();
+  const sep = trimmed.indexOf(":");
+  if (sep <= 0) return null;
+  const league = trimmed.slice(0, sep);
+  const abbr = trimmed.slice(sep + 1).trim();
+  if (!isValidLeagueId(league) || !abbr) return null;
+  return teamKey(league, abbr);
 }
 
 export function isValidLeagueId(value: unknown): value is LeagueId {
-  return typeof value === "string" && value in LEAGUE_BY_ID;
+  return typeof value === "string" && Object.hasOwn(LEAGUE_BY_ID, value);
 }
 
 function parsePlacement(val: unknown): PlacementMode {
@@ -245,9 +273,23 @@ function parseFooterCorner(val: unknown): FooterCorner {
   return DEFAULT_PREFS.footerCorner;
 }
 
-function parseStringList(val: unknown): string[] {
+function parseUniqueKeys(val: unknown, normalize: (item: string) => string | null): string[] {
   if (!Array.isArray(val)) return [];
-  return val.filter((item): item is string => typeof item === "string");
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of val) {
+    if (typeof item !== "string") continue;
+    const normalized = normalize(item);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function parseGameId(raw: string): string | null {
+  const trimmed = raw.trim();
+  return trimmed.includes(":") ? trimmed : null;
 }
 
 function parseBoolOrDefault(val: unknown, fallback: boolean): boolean {
@@ -262,12 +304,12 @@ export function sanitizePrefs(raw: unknown): SportsPrefs {
     : [];
 
   return {
-    onboarded: Boolean(obj.onboarded),
+    onboarded: obj.onboarded === true,
     placement: parsePlacement(obj.placement),
     footerCorner: parseFooterCorner(obj.footerCorner),
     leagues: leagues.length > 0 ? leagues : [...DEFAULT_PREFS.leagues],
-    favoriteTeams: parseStringList(obj.favoriteTeams),
-    pinnedGameIds: parseStringList(obj.pinnedGameIds),
+    favoriteTeams: parseUniqueKeys(obj.favoriteTeams, normalizeTeamKey),
+    pinnedGameIds: parseUniqueKeys(obj.pinnedGameIds, parseGameId).slice(-24),
     autoPinFavorites: parseBoolOrDefault(obj.autoPinFavorites, DEFAULT_PREFS.autoPinFavorites),
     notifyFavorites: parseBoolOrDefault(obj.notifyFavorites, DEFAULT_PREFS.notifyFavorites),
   };
