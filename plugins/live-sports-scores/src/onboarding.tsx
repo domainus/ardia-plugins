@@ -21,41 +21,60 @@ const PLACEMENT_OPTIONS: ReadonlyArray<{
     icon: "sidebar.left",
     title: "Live Card + Icon",
     badge: "Facet-style",
-    desc: "Live activity card above footer when pinned or favorite games are live; auto-hides to 0px when idle.",
+    desc: "Compact live card above the sidebar footer when pinned or favorite games are live (auto-hides to 0px when idle), plus a footer icon to open the full scoreboard panel.",
   },
   {
     id: "icon-only",
     icon: "sportscourt",
-    title: "Icon + Popover Only",
-    desc: "Clean footer icon with a subtle live dot. Click anytime to view scores.",
+    title: "Icon + Side Panel Only",
+    desc: "Clean footer icon with a subtle live indicator dot. Click anytime to open or close the scoreboard side panel.",
   },
   {
     id: "dock",
     icon: "sidebar.right",
-    title: "Right Dock + Icon",
-    desc: "Full side-panel scoreboard dock beside your active webpage plus the footer icon.",
+    title: "Always-Open Right Dock",
+    desc: "Keeps the full Live Sports scoreboard docked beside your pages automatically when you open Ardia.",
   },
 ];
+
+const STEP_META = [
+  { title: "Placement", subtitle: "Step 1 of 3 · Choose where scores appear" },
+  { title: "Leagues", subtitle: "Step 2 of 3 · Pick the leagues you follow" },
+  { title: "Teams & Alerts", subtitle: "Step 3 of 3 · Favorite teams & notifications" },
+] as const;
 
 function toggleArrayItem<T>(list: readonly T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 }
 
-function StepDots(props: { step: number }) {
+function StepBar(props: { step: number }) {
   return (
-    <div class="flex flex-row items-center gap-1">
+    <div class="flex flex-row items-center gap-1.5">
       {[0, 1, 2].map((idx) => (
         <div
           key={idx}
           class={
-            idx === props.step
-              ? "h-[4px] w-[16px] rounded-full bg-accent"
-              : idx < props.step
-                ? "h-[4px] w-[8px] rounded-full bg-foreground opacity-50"
-                : "h-[4px] w-[8px] rounded-full bg-border"
+            idx <= props.step
+              ? "h-[3px] flex-1 rounded-full bg-accent"
+              : "h-[3px] flex-1 rounded-full bg-border"
           }
         />
       ))}
+    </div>
+  );
+}
+
+function CornerChip(props: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <div
+      class={
+        props.active
+          ? "flex-1 flex flex-row items-center justify-center px-2.5 py-1.5 rounded-[8px] bg-surface-hover border border-accent text-[11px] font-semibold text-foreground cursor-pointer"
+          : "flex-1 flex flex-row items-center justify-center px-2.5 py-1.5 rounded-[8px] bg-surface border border-border text-[11px] text-muted hover:bg-surface-hover cursor-pointer"
+      }
+      onClick={props.onClick}
+    >
+      {props.label}
     </div>
   );
 }
@@ -67,11 +86,8 @@ function PlacementStep(props: {
   onSelectCorner: (corner: FooterCorner) => void;
 }) {
   return (
-    <div class="flex flex-col gap-2">
-      <div class="text-[11px] text-muted">
-        Choose where live sports scores appear in Ardia:
-      </div>
-      <div class="flex flex-col gap-1.5">
+    <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-2">
         {PLACEMENT_OPTIONS.map((opt) => {
           const active = props.placement === opt.id;
           return (
@@ -79,39 +95,39 @@ function PlacementStep(props: {
               key={opt.id}
               class={
                 active
-                  ? "flex flex-row items-start gap-2.5 px-2.5 py-2 rounded-[8px] bg-surface border border-accent cursor-pointer"
-                  : "flex flex-row items-start gap-2.5 px-2.5 py-2 rounded-[8px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
+                  ? "flex flex-row items-start gap-2.5 px-3 py-2.5 rounded-[10px] bg-surface-hover border border-accent cursor-pointer"
+                  : "flex flex-row items-start gap-2.5 px-3 py-2.5 rounded-[10px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
               }
               onClick={() => props.onSelectPlacement(opt.id)}
             >
               <div class="pt-0.5 shrink-0">
                 <Icon
                   name={opt.icon}
-                  size={13}
+                  size={15}
                   color={active ? "accent" : "foreground"}
                 />
               </div>
-              <div class="flex flex-col gap-0.5 min-w-0 flex-1">
-                <div class="flex flex-row items-center gap-1.5">
-                  <div class="text-[11px] font-semibold text-foreground">
+              <div class="flex flex-col gap-1 min-w-0 flex-1">
+                <div class="flex flex-row items-center gap-2">
+                  <div class="text-xs font-semibold text-foreground">
                     {opt.title}
                   </div>
                   {opt.badge ? (
-                    <div class="px-1.5 py-0.5 rounded-[4px] bg-background border border-border text-[9px] text-accent">
+                    <div class="px-1.5 py-0.5 rounded-[5px] bg-surface border border-accent text-[9px] font-semibold text-accent">
                       {opt.badge}
                     </div>
                   ) : null}
                 </div>
-                <div class="text-[10px] text-muted">{opt.desc}</div>
+                <div class="text-[11px] text-muted leading-normal">{opt.desc}</div>
               </div>
             </div>
           );
         })}
       </div>
 
-      <div class="flex flex-row items-center justify-between gap-2 pt-1">
-        <div class="text-[10px] text-muted">Footer icon slot</div>
-        <div class="flex flex-row items-center gap-1">
+      <div class="flex flex-col gap-1.5 pt-1">
+        <div class="text-[11px] font-medium text-muted">Footer icon position</div>
+        <div class="flex flex-row items-center gap-2">
           <CornerChip
             label="Beside Sync"
             active={props.footerCorner === "beside-sync"}
@@ -128,34 +144,19 @@ function PlacementStep(props: {
   );
 }
 
-function CornerChip(props: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <div
-      class={
-        props.active
-          ? "px-2 py-0.5 rounded-[6px] bg-surface border border-accent text-[10px] font-medium text-foreground cursor-pointer"
-          : "px-2 py-0.5 rounded-[6px] bg-surface border border-border text-[10px] text-muted hover:bg-surface-hover cursor-pointer"
-      }
-      onClick={props.onClick}
-    >
-      {props.label}
-    </div>
-  );
-}
-
 function LeaguesStep(props: {
   selected: readonly LeagueId[];
   onToggle: (league: LeagueId) => void;
 }) {
   return (
-    <div class="flex flex-col gap-2">
+    <div class="flex flex-col gap-2.5">
       <div class="flex flex-row items-center justify-between">
-        <div class="text-[11px] text-muted">Pick leagues to follow:</div>
-        <div class="text-[10px] text-accent font-medium">
+        <div class="text-[11px] text-muted">Select at least one league:</div>
+        <div class="text-[11px] text-accent font-semibold">
           {props.selected.length} selected
         </div>
       </div>
-      <div class="flex flex-row flex-wrap gap-1.5 max-h-[190px] overflow-y-scroll">
+      <div class="flex flex-col gap-1.5">
         {LEAGUES.map((league) => {
           const active = props.selected.includes(league.id);
           return (
@@ -163,20 +164,24 @@ function LeaguesStep(props: {
               key={league.id}
               class={
                 active
-                  ? "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface border border-accent cursor-pointer"
-                  : "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
+                  ? "flex flex-row items-center justify-between gap-2 px-3 py-2 rounded-[9px] bg-surface-hover border border-accent cursor-pointer"
+                  : "flex flex-row items-center justify-between gap-2 px-3 py-2 rounded-[9px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
               }
               onClick={() => props.onToggle(league.id)}
             >
+              <div class="flex flex-row items-center gap-2 min-w-0">
+                <div class="w-[46px] text-xs font-semibold text-foreground shrink-0">
+                  {league.label}
+                </div>
+                <div class="text-[11px] text-muted text-ellipsis whitespace-nowrap overflow-hidden">
+                  {league.fullName}
+                </div>
+              </div>
               <Icon
                 name={active ? "checkmark.circle" : "circle"}
-                size={11}
+                size={14}
                 color={active ? "accent" : "muted"}
               />
-              <div class="text-[11px] font-medium text-foreground">
-                {league.label}
-              </div>
-              <div class="text-[9px] text-muted">{league.fullName}</div>
             </div>
           );
         })}
@@ -192,13 +197,13 @@ function ToggleRow(props: {
 }) {
   return (
     <div
-      class="flex flex-row items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
+      class="flex flex-row items-center justify-between gap-2 px-3 py-2 rounded-[9px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
       onClick={props.onToggle}
     >
-      <div class="text-[10px] text-foreground">{props.label}</div>
+      <div class="text-[11px] text-foreground">{props.label}</div>
       <Icon
         name={props.checked ? "checkmark.circle" : "circle"}
-        size={12}
+        size={14}
         color={props.checked ? "accent" : "muted"}
       />
     </div>
@@ -223,17 +228,17 @@ function TeamsStep(props: {
   const roster = currentLeague ? (POPULAR_TEAMS[currentLeague] ?? []) : [];
 
   return (
-    <div class="flex flex-col gap-2">
+    <div class="flex flex-col gap-3">
       <div class="flex flex-row items-center justify-between">
-        <div class="text-[11px] text-muted">Favorite teams (optional):</div>
-        <div class="text-[10px] text-accent font-medium">
+        <div class="text-[11px] text-muted">Star favorite teams (optional):</div>
+        <div class="text-[11px] text-accent font-semibold">
           {props.favoriteTeams.length} starred
         </div>
       </div>
 
       {teamLeagues.length > 0 && currentLeague ? (
-        <div class="flex flex-col gap-1.5">
-          <div class="flex flex-row flex-wrap gap-1">
+        <div class="flex flex-col gap-2">
+          <div class="flex flex-row flex-wrap gap-1.5">
             {teamLeagues.map((id) => {
               const isCurrent = id === currentLeague;
               return (
@@ -241,8 +246,8 @@ function TeamsStep(props: {
                   key={id}
                   class={
                     isCurrent
-                      ? "px-2 py-0.5 rounded-[6px] bg-surface border border-accent text-[10px] font-semibold text-foreground cursor-pointer"
-                      : "px-2 py-0.5 rounded-[6px] bg-surface border border-border text-[10px] text-muted hover:bg-surface-hover cursor-pointer"
+                      ? "px-2.5 py-1 rounded-[7px] bg-surface-hover border border-accent text-[11px] font-semibold text-foreground cursor-pointer"
+                      : "px-2.5 py-1 rounded-[7px] bg-surface border border-border text-[11px] text-muted hover:bg-surface-hover cursor-pointer"
                   }
                   onClick={() => props.onSelectLeague(id)}
                 >
@@ -252,7 +257,7 @@ function TeamsStep(props: {
             })}
           </div>
 
-          <div class="flex flex-row flex-wrap gap-1 max-h-[116px] overflow-y-scroll">
+          <div class="flex flex-row flex-wrap gap-1.5">
             {roster.map((team) => {
               const key = teamKey(currentLeague, team.abbr);
               const starred = props.favoriteTeams.includes(key);
@@ -261,17 +266,17 @@ function TeamsStep(props: {
                   key={key}
                   class={
                     starred
-                      ? "flex flex-row items-center gap-1 px-2 py-1 rounded-[6px] bg-surface border border-accent cursor-pointer"
-                      : "flex flex-row items-center gap-1 px-2 py-1 rounded-[6px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
+                      ? "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface-hover border border-accent cursor-pointer"
+                      : "flex flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-surface border border-border hover:bg-surface-hover cursor-pointer"
                   }
                   onClick={() => props.onToggleTeam(key)}
                 >
                   <Icon
                     name={starred ? "star.fill" : "star"}
-                    size={10}
+                    size={11}
                     color={starred ? "warning" : "muted"}
                   />
-                  <div class="text-[10px] font-medium text-foreground">
+                  <div class="text-[11px] font-medium text-foreground">
                     {team.name}
                   </div>
                 </div>
@@ -280,12 +285,12 @@ function TeamsStep(props: {
           </div>
         </div>
       ) : (
-        <div class="px-2.5 py-2 rounded-[8px] bg-surface border border-border text-[10px] text-muted">
-          Event-based leagues selected — you can pin any live event right from the scoreboard.
+        <div class="px-3 py-2.5 rounded-[9px] bg-surface border border-border text-[11px] text-muted">
+          Event-based leagues selected — you can pin any live event directly from the scoreboard.
         </div>
       )}
 
-      <div class="flex flex-col gap-1 pt-0.5">
+      <div class="flex flex-col gap-1.5 pt-1">
         <ToggleRow
           label="Auto-pin live favorite games to sidebar card"
           checked={props.autoPinFavorites}
@@ -301,8 +306,6 @@ function TeamsStep(props: {
   );
 }
 
-const STEP_TITLES = ["Placement", "Leagues", "Teams & Alerts"] as const;
-
 export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
   const [step, setStep] = cx.useState<number>(0);
   const [draft, setDraft] = cx.useState<SportsPrefs>(() => ({ ...props.initialPrefs }));
@@ -312,6 +315,7 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
 
   const canAdvance = step !== 1 || draft.leagues.length > 0;
   const isLast = step === 2;
+  const meta = STEP_META[step];
 
   function handleNext(): void {
     if (!canAdvance) return;
@@ -323,31 +327,29 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
   }
 
   return (
-    <div class="flex flex-col rounded-[12px] bg-background border border-border shadow-xl overflow-hidden">
-      <div class="flex flex-row items-center justify-between gap-2 px-3 py-2.5">
-        <div class="flex flex-row items-center gap-1.5 min-w-0">
-          <Icon name="sportscourt.fill" size={13} color="accent" />
-          <div class="text-xs font-semibold text-foreground whitespace-nowrap">
-            Live Sports Setup
+    <div class="flex flex-col size-full bg-surface overflow-hidden">
+      <div class="flex flex-col gap-2 px-4 py-3">
+        <div class="flex flex-row items-center justify-between gap-2">
+          <div class="flex flex-row items-center gap-2 min-w-0">
+            <Icon name="sportscourt.fill" size={15} color="accent" />
+            <div class="text-sm font-semibold text-foreground whitespace-nowrap">
+              Live Sports Setup
+            </div>
           </div>
-          <div class="text-[10px] text-muted whitespace-nowrap">
-            {STEP_TITLES[step]}
-          </div>
-        </div>
-        <div class="flex flex-row items-center gap-2 shrink-0">
-          <StepDots step={step} />
           <div
-            class="flex flex-row items-center justify-center size-5 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100"
+            class="flex flex-row items-center justify-center size-6 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100 shrink-0"
             onClick={props.onCancel}
           >
-            <Icon name="xmark" size={11} color="foreground" />
+            <Icon name="xmark" size={12} color="foreground" />
           </div>
         </div>
+        <StepBar step={step} />
+        <div class="text-[11px] text-muted">{meta.subtitle}</div>
       </div>
 
       <div class="h-[1px] w-full bg-border" />
 
-      <div class="px-3 py-2.5">
+      <div class="flex-1 px-4 py-3 overflow-y-scroll">
         {step === 0 ? (
           <PlacementStep
             placement={draft.placement}
@@ -388,29 +390,34 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
 
       <div class="h-[1px] w-full bg-border" />
 
-      <div class="flex flex-row items-center justify-between gap-2 px-3 py-2">
+      <div class="flex flex-row items-center justify-between gap-2 px-4 py-3">
         {step > 0 ? (
           <div
-            class="flex flex-row items-center gap-1 px-2.5 py-1 rounded-[7px] bg-surface border border-border hover:bg-surface-hover cursor-pointer text-[11px] font-medium text-foreground"
+            class="flex flex-row items-center gap-1 px-3 py-1.5 rounded-[8px] bg-surface border border-border hover:bg-surface-hover cursor-pointer text-xs font-medium text-foreground"
             onClick={() => setStep((s) => Math.max(0, s - 1))}
           >
-            <Icon name="chevron.left" size={10} color="foreground" />
+            <Icon name="chevron.left" size={11} color="foreground" />
             <div>Back</div>
           </div>
         ) : (
-          <div class="text-[10px] text-muted">Step 1 of 3</div>
+          <div
+            class="px-3 py-1.5 rounded-[8px] hover:bg-surface-hover cursor-pointer text-xs text-muted"
+            onClick={props.onCancel}
+          >
+            Later
+          </div>
         )}
 
         <div
           class={
             canAdvance
-              ? "flex flex-row items-center gap-1 px-3 py-1 rounded-[7px] bg-accent text-[11px] font-semibold text-accent-foreground cursor-pointer hover:opacity-90"
-              : "flex flex-row items-center gap-1 px-3 py-1 rounded-[7px] bg-surface border border-border text-[11px] text-muted opacity-50"
+              ? "flex flex-row items-center gap-1 px-3.5 py-1.5 rounded-[8px] bg-accent text-xs font-semibold text-accent-foreground cursor-pointer hover:opacity-90"
+              : "flex flex-row items-center gap-1 px-3.5 py-1.5 rounded-[8px] bg-surface border border-border text-xs text-muted opacity-50"
           }
           onClick={handleNext}
         >
           <div>{isLast ? "Finish Setup" : "Next"}</div>
-          {!isLast ? <Icon name="chevron.right" size={10} color="accent-foreground" /> : null}
+          {!isLast ? <Icon name="chevron.right" size={11} color="accent-foreground" /> : null}
         </div>
       </div>
     </div>

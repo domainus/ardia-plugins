@@ -15,6 +15,12 @@ import type { GameSummary, LeagueId, SportsPrefs } from "./leagues";
 
 const STORAGE_KEY = "prefs.v1";
 
+const ESPN_HEADERS = {
+  Accept: "application/json",
+  "User-Agent":
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+};
+
 export interface StoreSnapshot {
   ready: boolean;
   prefs: SportsPrefs;
@@ -104,12 +110,12 @@ async function syncDynamicRegistration(
   return current;
 }
 
-async function reconcileDynamicChrome(): Promise<void> {
+async function reconcileDynamicChrome(forceRemountDock = false): Promise<void> {
   const wantCard =
     state.prefs.onboarded &&
     state.prefs.placement === "live-card" &&
     state.liveCardGames.length > 0;
-  const wantDock = state.prefs.onboarded && state.prefs.placement === "dock";
+  const wantDock = state.onboardingOpen || state.popoverOpen;
 
   liveCardHandle = await syncDynamicRegistration(wantCard, liveCardHandle, () =>
     registerSlot({
@@ -118,6 +124,11 @@ async function reconcileDynamicChrome(): Promise<void> {
       view: "src/live-card.tsx",
     }),
   );
+
+  if (forceRemountDock && dockHandle !== null) {
+    await safeUnregister(dockHandle);
+    dockHandle = null;
+  }
 
   dockHandle = await syncDynamicRegistration(wantDock, dockHandle, () =>
     registerDock({
@@ -135,10 +146,9 @@ function scheduleNextPoll(): void {
     pollTimer = null;
   }
   if (!state.prefs.onboarded) return;
-  const uiVisible = state.popoverOpen || state.prefs.placement === "dock";
   const delay = computePollDelayMs(
     state.games,
-    uiVisible,
+    state.popoverOpen,
     state.liveCardGames.length > 0,
   );
   pollTimer = setTimeout(() => {
@@ -166,12 +176,6 @@ function recomputeDerivedGames(games: GameSummary[], prefs: SportsPrefs): {
     cardIndex: Math.min(state.cardIndex, maxIdx),
   };
 }
-
-const ESPN_HEADERS = {
-  Accept: "application/json",
-  "User-Agent":
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-};
 
 async function fetchLeagueGames(league: LeagueId): Promise<{
   games: GameSummary[];
@@ -238,11 +242,12 @@ export async function bootStore(): Promise<void> {
   } catch {}
 
   const needsSetup = !loaded.onboarded;
+  const autoOpenDock = !needsSetup && loaded.placement === "dock";
   setState({
     ready: true,
     prefs: loaded,
     onboardingOpen: needsSetup,
-    popoverOpen: false,
+    popoverOpen: autoOpenDock,
   });
 
   await reconcileDynamicChrome();
@@ -264,11 +269,14 @@ export function subscribe(listener: Listener): () => void {
 
 export function togglePopover(): void {
   if (!state.prefs.onboarded) {
-    setState({ onboardingOpen: !state.onboardingOpen, popoverOpen: false });
+    const nextOnboarding = !state.onboardingOpen;
+    setState({ onboardingOpen: nextOnboarding, popoverOpen: false });
+    void reconcileDynamicChrome(nextOnboarding);
     return;
   }
   const nextOpen = !state.popoverOpen;
   setState({ popoverOpen: nextOpen, onboardingOpen: false });
+  void reconcileDynamicChrome(nextOpen);
   if (nextOpen) void refreshScores();
   else scheduleNextPoll();
 }
@@ -276,11 +284,13 @@ export function togglePopover(): void {
 export function closeOverlays(): void {
   if (!state.popoverOpen && !state.onboardingOpen) return;
   setState({ popoverOpen: false, onboardingOpen: false });
+  void reconcileDynamicChrome();
   scheduleNextPoll();
 }
 
 export function openOnboarding(): void {
   setState({ onboardingOpen: true, popoverOpen: false });
+  void reconcileDynamicChrome(true);
 }
 
 export async function completeOnboarding(nextPrefs: SportsPrefs): Promise<void> {
@@ -294,7 +304,7 @@ export async function completeOnboarding(nextPrefs: SportsPrefs): Promise<void> 
   setState({
     prefs: finalized,
     onboardingOpen: false,
-    popoverOpen: finalized.placement !== "dock",
+    popoverOpen: true,
     selectedLeague: validFilter,
     games: derived.sorted,
     liveCardGames: derived.liveCardGames,

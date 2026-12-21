@@ -2,6 +2,17 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.6.0] - 2026-12-21
+### Added
+- **`ai-smart-rename` (`v1.1.0`):**
+  - Added right-click context menu actions via Ardia's native `menus.tab` (**✦ AI Smart Rename**) and `menus.group` (**✦ AI Smart Rename Folder**) chrome slots, targeting the right-clicked tab or folder directly when provided in slot props.
+
+## [v1.5.0] - 2026-12-21
+### Changed
+- **`live-sports-scores` (`v1.1.0`):**
+  - Moved both the **3-step onboarding wizard** and **Live Sports Scoreboard** out of the narrow sidebar overlay into a **dedicated, toggleable right-side Ardia dock panel** (`registerDock`) — eliminating sidebar tab hover bleed-through, translucency legibility issues, and text clipping (`Far Right` / step indicators).
+  - Switched panel surfaces to solid opaque `bg-surface` / `bg-surface-hover` with generous spacing and full-height scrolling while keeping the compact `28×28` footer icon and Facet-style `sidebar.footer` Live Activity card completely unobtrusive.
+
 ## [v1.4.0] - 2026-12-21
 ### Added
 - **`ai-smart-rename` (`v1.0.0`):**

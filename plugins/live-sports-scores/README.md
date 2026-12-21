@@ -1,10 +1,10 @@
-# Live Sports Scores (`v1.0.0`)
+# Live Sports Scores (`v1.1.0`)
 
 Facet-style live sports scores in Ardia Browser's sidebar with a guided first-run onboarding wizard, dynamic placement switching, multi-league coverage, and zero API keys required.
 
 ## First-Run Onboarding Flow
 
-The first time you enable **Live Sports Scores**, a 3-step setup card opens automatically above your sidebar footer:
+The first time you enable **Live Sports Scores**, a 3-step setup panel opens automatically in a dedicated right-side Ardia dock window (completely clear of your sidebar tabs, with solid opaque contrast):
 
 1. **Placement & Footer Slot:**
    - **Live Card + Icon *(Facet-style)*** — Dynamically mounts a compact Live Activity card in `sidebar.footer` whenever pinned or live favorite games are active, and unregisters it (`0px` height) when idle.

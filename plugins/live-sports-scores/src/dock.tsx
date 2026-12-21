@@ -1,6 +1,9 @@
 import type { ViewContext } from "ardia/ui";
+import { OnboardingWizard } from "./onboarding";
 import { ScoreboardPanel } from "./scoreboard";
 import {
+  closeOverlays,
+  completeOnboarding,
   getSnapshot,
   openGameInTab,
   openOnboarding,
@@ -19,15 +22,25 @@ export default function LiveSportsDock(_props: unknown, cx: ViewContext) {
     subscribe(() => setSnap(getSnapshot()));
   }
 
+  if (snap.onboardingOpen) {
+    return (
+      <OnboardingWizard
+        initialPrefs={snap.prefs}
+        onFinish={(next) => void completeOnboarding(next)}
+        onCancel={closeOverlays}
+      />
+    );
+  }
+
   return (
     <ScoreboardPanel
       snap={snap}
-      compact={false}
       onSelectLeague={selectLeagueFilter}
       onTogglePin={(id) => void togglePinGame(id)}
       onOpenGame={(url) => void openGameInTab(url)}
       onRefresh={() => void refreshScores()}
       onOpenSetup={openOnboarding}
+      onClose={closeOverlays}
     />
   );
 }

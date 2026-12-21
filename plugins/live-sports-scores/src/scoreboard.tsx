@@ -6,13 +6,12 @@ import type { StoreSnapshot } from "./store";
 
 export interface ScoreboardBodyProps {
   snap: StoreSnapshot;
-  compact: boolean;
   onSelectLeague: (league: LeagueId | "all") => void;
   onTogglePin: (gameId: string) => void;
   onOpenGame: (url: string | null) => void;
   onRefresh: () => void;
   onOpenSetup: () => void;
-  onClose?: () => void;
+  onClose: () => void;
 }
 
 function LeagueFilterBar(props: {
@@ -31,7 +30,7 @@ function LeagueFilterBar(props: {
   ];
 
   return (
-    <div class="flex flex-row items-center gap-1 px-3 py-1.5 overflow-x-scroll">
+    <div class="flex flex-row items-center gap-1.5 px-3.5 py-2 overflow-x-scroll">
       {items.map((item) => {
         const active = props.selected === item.id;
         return (
@@ -39,12 +38,12 @@ function LeagueFilterBar(props: {
             key={item.id}
             class={
               active
-                ? "flex flex-row items-center gap-1 px-2 py-0.5 rounded-[6px] bg-surface border border-accent text-[10px] font-semibold text-foreground shrink-0 cursor-pointer"
-                : "flex flex-row items-center gap-1 px-2 py-0.5 rounded-[6px] bg-surface border border-border text-[10px] text-muted hover:bg-surface-hover shrink-0 cursor-pointer"
+                ? "flex flex-row items-center gap-1 px-2.5 py-1 rounded-[7px] bg-surface-hover border border-accent text-[11px] font-semibold text-foreground shrink-0 cursor-pointer"
+                : "flex flex-row items-center gap-1 px-2.5 py-1 rounded-[7px] bg-surface border border-border text-[11px] text-muted hover:bg-surface-hover shrink-0 cursor-pointer"
             }
             onClick={() => props.onSelect(item.id)}
           >
-            {item.hasLive ? <div class="size-[4px] rounded-full bg-danger shrink-0" /> : null}
+            {item.hasLive ? <div class="size-[5px] rounded-full bg-danger shrink-0" /> : null}
             <div>{item.label}</div>
           </div>
         );
@@ -62,21 +61,21 @@ function TeamScoreLine(props: {
   highlight: boolean;
 }) {
   const scoreClass = props.highlight
-    ? "text-[11px] font-bold text-foreground"
-    : "text-[11px] font-medium text-muted";
+    ? "text-xs font-bold text-foreground"
+    : "text-xs font-medium text-muted";
   const nameClass = props.highlight
-    ? "text-[11px] font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden"
-    : "text-[11px] font-medium text-foreground opacity-85 text-ellipsis whitespace-nowrap overflow-hidden";
+    ? "text-xs font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden"
+    : "text-xs font-medium text-foreground opacity-85 text-ellipsis whitespace-nowrap overflow-hidden";
 
   return (
     <div class="flex flex-row items-center justify-between gap-2">
-      <div class="flex flex-row items-center gap-1.5 min-w-0">
-        <div class="w-[30px] text-[10px] font-semibold text-muted shrink-0">
+      <div class="flex flex-row items-center gap-2 min-w-0">
+        <div class="w-[34px] text-[11px] font-semibold text-muted shrink-0">
           {props.abbr}
         </div>
         <div class={nameClass}>{props.name}</div>
         {props.record ? (
-          <div class="text-[9px] text-muted shrink-0">{props.record}</div>
+          <div class="text-[10px] text-muted shrink-0">{props.record}</div>
         ) : null}
       </div>
       {props.showScore ? <div class={scoreClass}>{props.score}</div> : null}
@@ -97,41 +96,41 @@ function GameCardHeader(props: {
     <div class="flex flex-row items-center justify-between gap-1.5">
       <div class="flex flex-row items-center gap-1.5 min-w-0">
         {isLive ? <div class="size-[5px] rounded-full bg-danger shrink-0" /> : null}
-        <div class="text-[9px] font-semibold text-muted shrink-0">
+        <div class="text-[10px] font-semibold text-muted shrink-0">
           {game.leagueLabel}
         </div>
         <div
           class={
             isLive
-              ? "text-[10px] font-semibold text-danger text-ellipsis whitespace-nowrap overflow-hidden"
-              : "text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden"
+              ? "text-[11px] font-semibold text-danger text-ellipsis whitespace-nowrap overflow-hidden"
+              : "text-[11px] text-muted text-ellipsis whitespace-nowrap overflow-hidden"
           }
         >
           {game.statusText}
         </div>
         {game.broadcast ? (
-          <div class="text-[9px] text-muted shrink-0">· {game.broadcast}</div>
+          <div class="text-[10px] text-muted shrink-0">· {game.broadcast}</div>
         ) : null}
       </div>
 
       <div class="flex flex-row items-center gap-1 shrink-0">
-        {props.favorite ? <Icon name="star.fill" size={10} color="warning" /> : null}
+        {props.favorite ? <Icon name="star.fill" size={11} color="warning" /> : null}
         <div
-          class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-background cursor-pointer"
+          class="flex flex-row items-center justify-center size-6 rounded-[6px] hover:bg-surface cursor-pointer"
           onClick={props.onTogglePin}
         >
           <Icon
             name={props.pinned ? "pin.fill" : "pin"}
-            size={10}
+            size={11}
             color={props.pinned ? "accent" : "muted"}
           />
         </div>
         {game.url ? (
           <div
-            class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-background cursor-pointer"
+            class="flex flex-row items-center justify-center size-6 rounded-[6px] hover:bg-surface cursor-pointer"
             onClick={props.onOpenGame}
           >
-            <Icon name="arrow.up.forward.square" size={10} color="muted" />
+            <Icon name="arrow.up.forward.square" size={11} color="muted" />
           </div>
         ) : null}
       </div>
@@ -144,13 +143,13 @@ function GameCardBody(props: { game: GameSummary; onOpenGame: () => void }) {
   if (game.kind !== "team" || !game.away || !game.home) {
     return (
       <div class="flex flex-col gap-0.5 cursor-pointer" onClick={props.onOpenGame}>
-        <div class="text-[11px] font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
+        <div class="text-xs font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
           {game.shortName}
         </div>
         {game.eventLines.map((line, idx) => (
           <div
             key={idx}
-            class="text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden"
+            class="text-[11px] text-muted text-ellipsis whitespace-nowrap overflow-hidden"
           >
             {line}
           </div>
@@ -166,7 +165,7 @@ function GameCardBody(props: { game: GameSummary; onOpenGame: () => void }) {
   const homeHighlight = game.phase === "post" ? game.home.winner : homeNum >= awayNum;
 
   return (
-    <div class="flex flex-col gap-0.5 cursor-pointer" onClick={props.onOpenGame}>
+    <div class="flex flex-col gap-1 cursor-pointer" onClick={props.onOpenGame}>
       <TeamScoreLine
         abbr={game.away.abbr}
         name={game.away.name}
@@ -195,7 +194,7 @@ function GameCard(props: {
   onOpenGame: () => void;
 }) {
   return (
-    <div class="flex flex-col gap-1 px-2.5 py-2 rounded-[8px] bg-surface border border-border hover:bg-surface-hover">
+    <div class="flex flex-col gap-1.5 px-3 py-2.5 rounded-[10px] bg-surface-hover border border-border">
       <GameCardHeader
         game={props.game}
         pinned={props.pinned}
@@ -219,18 +218,18 @@ function PhaseGroup(props: {
 }) {
   if (props.games.length === 0) return null;
   return (
-    <div class="flex flex-col gap-1.5">
+    <div class="flex flex-col gap-2">
       <div class="flex flex-row items-center justify-between px-0.5">
         <div
           class={
             props.phase === "live"
-              ? "text-[9px] font-semibold text-danger"
-              : "text-[9px] font-semibold text-muted"
+              ? "text-[10px] font-semibold text-danger"
+              : "text-[10px] font-semibold text-muted"
           }
         >
           {props.title}
         </div>
-        <div class="text-[9px] text-muted">{props.games.length}</div>
+        <div class="text-[10px] text-muted">{props.games.length}</div>
       </div>
       {props.games.map((game) => (
         <GameCard
@@ -263,52 +262,40 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
   const favoriteSet = new Set(snap.prefs.favoriteTeams);
   const totalLive = snap.games.filter((g) => g.phase === "live").length;
 
-  const listClass = props.compact
-    ? "flex flex-col gap-2.5 px-3 py-2 max-h-[290px] overflow-y-scroll"
-    : "flex flex-col gap-2.5 px-3 py-2 flex-1 overflow-y-scroll";
-
   return (
-    <div
-      class={
-        props.compact
-          ? "flex flex-col rounded-[12px] bg-background border border-border shadow-xl overflow-hidden"
-          : "flex flex-col size-full bg-background overflow-hidden"
-      }
-    >
-      <div class="flex flex-row items-center justify-between gap-2 px-3 py-2.5">
-        <div class="flex flex-row items-center gap-1.5 min-w-0">
-          <Icon name="sportscourt.fill" size={13} color="foreground" />
-          <div class="text-xs font-semibold text-foreground whitespace-nowrap">
+    <div class="flex flex-col size-full bg-surface overflow-hidden">
+      <div class="flex flex-row items-center justify-between gap-2 px-4 py-3">
+        <div class="flex flex-row items-center gap-2 min-w-0">
+          <Icon name="sportscourt.fill" size={15} color="foreground" />
+          <div class="text-sm font-semibold text-foreground whitespace-nowrap">
             Live Sports
           </div>
           {totalLive > 0 ? (
-            <div class="px-1.5 py-0.5 rounded-full bg-surface border border-border text-[9px] font-semibold text-danger whitespace-nowrap">
+            <div class="px-1.5 py-0.5 rounded-full bg-surface-hover border border-border text-[10px] font-semibold text-danger whitespace-nowrap">
               {totalLive} LIVE
             </div>
           ) : null}
         </div>
 
-        <div class="flex flex-row items-center gap-0.5 shrink-0">
+        <div class="flex flex-row items-center gap-1 shrink-0">
           <div
-            class="flex flex-row items-center justify-center size-5 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100"
+            class="flex flex-row items-center justify-center size-6 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100"
             onClick={props.onRefresh}
           >
-            <Icon name="arrow.clockwise" size={11} color="foreground" />
+            <Icon name="arrow.clockwise" size={12} color="foreground" />
           </div>
           <div
-            class="flex flex-row items-center justify-center size-5 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100"
+            class="flex flex-row items-center justify-center size-6 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100"
             onClick={props.onOpenSetup}
           >
-            <Icon name="gearshape" size={11} color="foreground" />
+            <Icon name="gearshape" size={12} color="foreground" />
           </div>
-          {props.onClose ? (
-            <div
-              class="flex flex-row items-center justify-center size-5 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100"
-              onClick={props.onClose}
-            >
-              <Icon name="xmark" size={11} color="foreground" />
-            </div>
-          ) : null}
+          <div
+            class="flex flex-row items-center justify-center size-6 rounded-[6px] hover:bg-surface-hover cursor-pointer opacity-75 hover:opacity-100"
+            onClick={props.onClose}
+          >
+            <Icon name="xmark" size={12} color="foreground" />
+          </div>
         </div>
       </div>
 
@@ -323,19 +310,19 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
 
       <div class="h-[1px] w-full bg-border" />
 
-      <div class={listClass}>
+      <div class="flex flex-col gap-3 px-3.5 py-3 flex-1 overflow-y-scroll">
         {snap.error ? (
-          <div class="px-2.5 py-1.5 rounded-[8px] bg-surface border border-danger text-[10px] text-danger">
+          <div class="px-3 py-2 rounded-[9px] bg-surface-hover border border-danger text-[11px] text-danger">
             {snap.error}
           </div>
         ) : null}
 
         {filtered.length === 0 ? (
-          <div class="px-2.5 py-4 text-center text-[11px] text-muted">
+          <div class="px-3 py-6 text-center text-xs text-muted">
             {snap.loading ? "Loading live scores…" : "No games scheduled right now."}
           </div>
         ) : (
-          <div class="flex flex-col gap-2.5">
+          <div class="flex flex-col gap-3">
             <PhaseGroup
               title="LIVE NOW"
               phase="live"
@@ -369,11 +356,11 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
 
       <div class="h-[1px] w-full bg-border" />
 
-      <div class="flex flex-row items-center justify-between gap-2 px-3 py-1.5">
+      <div class="flex flex-row items-center justify-between gap-2 px-4 py-2">
         <div class="text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden">
           {snap.loading ? "Refreshing…" : snap.updatedAt}
         </div>
-        <div class="text-[9px] text-muted shrink-0">Pin for sidebar card</div>
+        <div class="text-[10px] text-muted shrink-0">Pin for sidebar card</div>
       </div>
     </div>
   );
