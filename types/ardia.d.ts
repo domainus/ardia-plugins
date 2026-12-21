@@ -28,11 +28,20 @@ declare module "ardia/fs" {
     configDir?: string;
     downloadsDir?: string;
   }
+  export interface FsStat {
+    kind: string;
+    size: number;
+    modified: number | null;
+    created: number | null;
+    readonly: boolean;
+  }
   export interface EventStream<T> {
     on(handler: (event: T) => void): () => void;
   }
   export function paths(): FsPaths;
   export function readText(path: string): Promise<string>;
+  export function readBase64(path: string): Promise<string>;
+  export function stat(path: string): Promise<FsStat>;
   export function writeText(path: string, content: string): Promise<void>;
   export function exists(path: string): Promise<boolean>;
   export function rename(from: string, to: string): Promise<void>;

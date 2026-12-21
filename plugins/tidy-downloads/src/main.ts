@@ -1,4 +1,4 @@
-import { paths, readText, exists, rename, watch, changed } from "ardia/fs";
+import { paths, readText, readBase64, stat, exists, rename, watch, changed } from "ardia/fs";
 import { list as listTabs, updated as tabUpdated, closed as tabClosed } from "ardia/tabs";
 import { call } from "ardia/browser";
 import { fetch } from "ardia/net";
@@ -11,6 +11,7 @@ import {
   buildLlmRenamePayload,
   extractSnapshotSnippet,
   findBestTab,
+  imageMimeForFilename,
   parseLlmFilenameResponse,
   shouldTidyEntry,
   splitExt,
@@ -23,6 +24,7 @@ import type { DownloadEntry, LanguageMode, RenameRecord, TabContext } from "./ti
 const AUTO_KEY = "autoRename";
 const LLM_ENABLED_KEY = "llmEnabled";
 const CONTENT_ENABLED_KEY = "contentEnabled";
+const VISION_ENABLED_KEY = "visionEnabled";
 const LANGUAGE_MODE_KEY = "languageMode";
 const LLM_URL_KEY = "llmUrl";
 const LLM_MODEL_KEY = "llmModel";
@@ -32,6 +34,7 @@ const HISTORY_KEY = "renameHistory";
 const MAX_SEEN = 200;
 const MAX_HISTORY = 30;
 const SNAPSHOT_TTL_MS = 60 * 1000;
+const MAX_VISION_BYTES = 5 * 1024 * 1024;
 const LLM_CONCURRENCY = 2;
 
 type CachedSnippet = { url: string; title: string; snippet: string; at: number };
@@ -150,6 +153,7 @@ async function fetchPageSnippetForDownload(
 type LlmConfig = {
   enabled: boolean;
   contentEnabled: boolean;
+  visionEnabled: boolean;
   languageMode: LanguageMode;
   url: string;
   model: string;
@@ -157,10 +161,11 @@ type LlmConfig = {
 };
 
 async function loadLlmConfig(): Promise<LlmConfig> {
-  const [enabled, contentEnabled, languageMode, customUrl, customModel, apiKey] =
+  const [enabled, contentEnabled, visionEnabled, languageMode, customUrl, customModel, apiKey] =
     await Promise.all([
       readBoolSetting(LLM_ENABLED_KEY),
       readBoolSetting(CONTENT_ENABLED_KEY),
+      readBoolSetting(VISION_ENABLED_KEY),
       getLanguageMode(),
       get(LLM_URL_KEY),
       get(LLM_MODEL_KEY),
@@ -173,6 +178,7 @@ async function loadLlmConfig(): Promise<LlmConfig> {
   return {
     enabled,
     contentEnabled,
+    visionEnabled,
     languageMode,
     url: typeof customUrl === "string" && customUrl.trim() ? customUrl.trim() : DEFAULT_LLM_URL,
     model:
@@ -181,6 +187,70 @@ async function loadLlmConfig(): Promise<LlmConfig> {
         : DEFAULT_LLM_MODEL,
     headers,
   };
+}
+
+async function loadImageDataUrl(
+  entry: DownloadEntry,
+  visionEnabled: boolean,
+): Promise<string | null> {
+  if (!visionEnabled || !entry.path) return null;
+  const mime = imageMimeForFilename(entry.path);
+  if (!mime) return null;
+  try {
+    const info = await stat(entry.path);
+    if (!info || info.size <= 0 || info.size > MAX_VISION_BYTES) return null;
+    const b64 = await readBase64(entry.path);
+    return b64 ? `data:${mime};base64,${b64}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryLlmRename(
+  entry: DownloadEntry,
+  tabs: TabContext[],
+  cfg: LlmConfig,
+  snippet: string,
+  imageDataUrl: string | null,
+): Promise<string | null> {
+  const resp = (await fetch(cfg.url, {
+    method: "POST",
+    headers: cfg.headers,
+    timeoutMs: imageDataUrl ? 12000 : 8000,
+    body: JSON.stringify(
+      buildLlmRenamePayload(entry, tabs, cfg.model, {
+        pageSnippet: snippet,
+        languageMode: cfg.languageMode,
+        imageDataUrl,
+      }),
+    ),
+  })) as { status: number; body?: string };
+
+  if (resp && resp.status >= 200 && resp.status < 300 && resp.body) {
+    return parseLlmFilenameResponse(resp.body, entry);
+  }
+  return null;
+}
+
+async function resolveWithLlm(
+  entry: DownloadEntry,
+  tabs: TabContext[],
+  cfg: LlmConfig,
+): Promise<string | null> {
+  const [snippet, imageDataUrl] = await Promise.all([
+    fetchPageSnippetForDownload(entry, tabs, cfg.contentEnabled),
+    loadImageDataUrl(entry, cfg.visionEnabled),
+  ]);
+  try {
+    const first = await queryLlmRename(entry, tabs, cfg, snippet, imageDataUrl);
+    if (first) return first;
+    if (imageDataUrl) {
+      return await queryLlmRename(entry, tabs, cfg, snippet, null);
+    }
+  } catch (err) {
+    console.warn("[tidy-downloads] tiny LLM fallback to heuristic:", String(err));
+  }
+  return null;
 }
 
 async function resolveSuggestedName(
@@ -192,24 +262,8 @@ async function resolveSuggestedName(
   if (instant) return { suggested: instant, usedAi: false };
 
   if (cfg.enabled) {
-    const snippet = await fetchPageSnippetForDownload(entry, tabs, cfg.contentEnabled);
-    try {
-      const resp = (await fetch(cfg.url, {
-        method: "POST",
-        headers: cfg.headers,
-        timeoutMs: 8000,
-        body: JSON.stringify(
-          buildLlmRenamePayload(entry, tabs, cfg.model, snippet, cfg.languageMode),
-        ),
-      })) as { status: number; body?: string };
-
-      if (resp && resp.status >= 200 && resp.status < 300 && resp.body) {
-        const llmName = parseLlmFilenameResponse(resp.body, entry);
-        if (llmName) return { suggested: llmName, usedAi: true };
-      }
-    } catch (err) {
-      console.warn("[tidy-downloads] tiny LLM fallback to heuristic:", String(err));
-    }
+    const llmName = await resolveWithLlm(entry, tabs, cfg);
+    if (llmName) return { suggested: llmName, usedAi: true };
   }
 
   return { suggested: suggestCleanFilename(entry, tabs), usedAi: false };
@@ -396,6 +450,12 @@ const COMMAND_HANDLERS: Record<string, () => Promise<void>> = {
       CONTENT_ENABLED_KEY,
       "Page content context enabled.",
       "Page content context disabled (title & URL only).",
+    ),
+  "tidy-downloads.toggle-vision": () =>
+    toggleSetting(
+      VISION_ENABLED_KEY,
+      "Image vision naming enabled (inspects downloaded images).",
+      "Image vision naming disabled (text & page context only).",
     ),
   "tidy-downloads.toggle-language": toggleLanguage,
 };

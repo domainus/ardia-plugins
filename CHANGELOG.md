@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.2.0] - 2026-12-21
+### Added
+- **`tidy-downloads` (`v1.4.0`):**
+  - **Vision-powered image renaming:** Automatically inspects messy downloaded images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp` up to 5 MB, including `IMG_*`, `CleanShot *`, and `Screen Shot *`) via `ardia/fs` `readBase64` + multimodal `/v1/chat/completions` (`image_url`) when backed by a multimodal `llama-server` (`--mmproj`), with automatic text-only retry fallback for text-only servers.
+  - Added `Tidy Downloads: Toggle Image Vision Naming` command.
+
 ## [v1.1.0] - 2026-12-21
 ### Changed
 - **`mutagen-sync-status` (`v1.5.0`):**

@@ -126,12 +126,26 @@ const GENERIC_STEMS = new Set([
   "content", "media", "video", "audio", "archive", "data", "blob", "tmp", "temp",
 ]);
 
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".bmp": "image/bmp",
+};
+
+export function imageMimeForFilename(filename: string): string | null {
+  const { ext } = splitExt(filename);
+  return IMAGE_MIME_BY_EXT[ext.toLowerCase()] ?? null;
+}
+
 const GENERIC_PATTERNS: RegExp[] = [
-  /^(img|dsc|pxl|mvimg|screenshot|photo|vid|mov|rec|scan)[-_ ]?\d{4,}/i,
+  /^(img|dsc|pxl|mvimg|screenshot|screen[-_ ]?shot|cleanshot|photo|vid|mov|rec|scan)[-_ ]?\d{4,}/i,
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   /^[0-9a-f]{16,}$/i,
   /^\d{6,}$/,
-  /^(download|document|file|image|untitled|attachment|export|report|invoice)(\s*\(\d+\)|\s*[-_]\s*\d+)?$/i,
+  /^(download|document|file|image|untitled|unnamed|attachment|export|report|invoice)(\s*\(\d+\)|\s*[-_]\s*\d+)?$/i,
 ];
 
 const SITE_SUFFIX_RE =
@@ -276,31 +290,60 @@ function dateStamp(): string {
   return `${d.getFullYear()}-${m}-${day}`;
 }
 
-export function buildLlmRenamePayload(
+function buildSystemPrompt(languageMode: LanguageMode, hasImage: boolean): string {
+  const languageRule =
+    languageMode === "english"
+      ? "Always translate and write the filename stem in English (short 2-6 word English Title Case)."
+      : "CRITICAL: Write the filename stem in the EXACT same language and script as the page title/file (for example, Japanese page title -> Japanese filename stem, Spanish -> Spanish, English -> English). NEVER translate non-English text into English.";
+
+  if (hasImage) {
+    return `You rename messy downloaded images into clean, concise, descriptive 2-5 word file names based primarily on what is visible in the image, enriched by the URL, page title, and page excerpt when relevant. Output JSON {"name":"..."} without any file extension, quotes, or slashes. Always use at least 2 descriptive words; NEVER output single generic words like Download, Document, File, Image, Photo, Icon, or Screenshot. ${languageRule}`;
+  }
+
+  return `You rename messy browser downloads into clean, concise, human-readable file names using the original name, URL, page title, and page excerpt. Output JSON {"name":"..."} without any file extension, quotes, slashes, or generic words like Download, Document, File, or Image. ${languageRule}`;
+}
+
+export type LlmRenameOptions = {
+  pageSnippet?: string;
+  languageMode?: LanguageMode;
+  imageDataUrl?: string | null;
+};
+
+function buildUserPromptText(
   entry: DownloadEntry,
   tabs: TabContext[],
-  model: string,
-  pageSnippet = "",
-  languageMode: LanguageMode = "original",
-): Record<string, unknown> {
+  pageSnippet: string,
+): string {
   const { base } = splitPath(entry.path || entry.filename);
   const { ext } = splitExt(base);
   const tabTitle = findBestTabTitle(entry.url || "", tabs).slice(0, 140);
   const url = (entry.url || "").slice(0, 220);
   const excerpt = pageSnippet.replace(/\s+/g, " ").trim().slice(0, 160);
 
-  const userLines = [
+  const lines = [
     `Original file: ${base}`,
     `Extension: ${ext || "none"}`,
     `Source URL: ${url || "unknown"}`,
     `Page title: ${tabTitle || "unknown"}`,
-    ...(excerpt ? [`Page excerpt: ${excerpt}`] : []),
   ];
+  if (excerpt) lines.push(`Page excerpt: ${excerpt}`);
+  return lines.join("\n");
+}
 
-  const languageRule =
-    languageMode === "english"
-      ? "Always translate and write the filename stem in English (short 2-6 word English Title Case)."
-      : "CRITICAL: Write the filename stem in the EXACT same language and script as the page title/file (for example, Japanese page title -> Japanese filename stem, Spanish -> Spanish, English -> English). NEVER translate non-English text into English.";
+export function buildLlmRenamePayload(
+  entry: DownloadEntry,
+  tabs: TabContext[],
+  model: string,
+  options: LlmRenameOptions = {},
+): Record<string, unknown> {
+  const { pageSnippet = "", languageMode = "original", imageDataUrl = null } = options;
+  const userText = buildUserPromptText(entry, tabs, pageSnippet);
+  const userContent = imageDataUrl
+    ? [
+        { type: "image_url", image_url: { url: imageDataUrl } },
+        { type: "text", text: userText },
+      ]
+    : userText;
 
   return {
     model,
@@ -310,11 +353,8 @@ export function buildLlmRenamePayload(
     chat_template_kwargs: { enable_thinking: false },
     response_format: { type: "json_object" },
     messages: [
-      {
-        role: "system",
-        content: `You rename messy browser downloads into clean, concise, human-readable file names using the original name, URL, page title, and page excerpt. Output JSON {"name":"..."} without any file extension, quotes, slashes, or generic words like Download, Document, File, or Image. ${languageRule}`,
-      },
-      { role: "user", content: userLines.join("\n") },
+      { role: "system", content: buildSystemPrompt(languageMode, Boolean(imageDataUrl)) },
+      { role: "user", content: userContent },
     ],
   };
 }

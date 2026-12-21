@@ -2,8 +2,8 @@
   "manifest": 3,
   "id": "tidy-downloads",
   "name": "Tidy Downloads",
-  "version": "1.3.0",
-  "description": "Automatically renames generic or messy finished downloads using a tiny local LLM + page content context, English/original language mode, instant heuristic fallback, and one-step undo.",
+  "version": "1.4.0",
+  "description": "Automatically renames generic or messy finished downloads using a tiny local multimodal LLM (visual image inspection + page content context), English/original language mode, instant heuristic fallback, and one-step undo.",
   "main": "src/main.ts",
   "capabilities": {
     "fs": true,
@@ -36,6 +36,10 @@
       {
         "id": "tidy-downloads.toggle-content",
         "title": "Tidy Downloads: Toggle Page Content Context"
+      },
+      {
+        "id": "tidy-downloads.toggle-vision",
+        "title": "Tidy Downloads: Toggle Image Vision Naming"
       },
       {
         "id": "tidy-downloads.toggle-language",
