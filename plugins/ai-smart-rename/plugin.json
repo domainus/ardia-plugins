@@ -2,8 +2,8 @@
   "manifest": 3,
   "id": "ai-smart-rename",
   "name": "AI Smart Rename",
-  "version": "1.8.0",
-  "description": "Intelligently renames tabs, pinned sites, tab groups, and pinned folders using your local tiny LLM (Qwen3.5-2B) + page content context, with a one-click sidebar footer sparkle icon, right-side AI Rename Panel, shortcuts, English/original language mode, and 30-step undo.",
+  "version": "2.0.0",
+  "description": "Native-styled AI rename panel & shortcuts powered by local Qwen3.5-2B + deep page content: expandable folder cards, one-click Rename All Tabs with live progress, AI folder icon/color styling, search & Messy filter, per-item lock & inline reset, 0ms (N) badge stripper, naming style presets, shared cross-plugin EN/Orig language sync, and 30-step undo.",
   "main": "src/main.ts",
   "capabilities": {
     "tabs": true,
@@ -38,6 +38,10 @@
         "title": "AI Smart Rename: Rename Current Tab / Site"
       },
       {
+        "id": "ai-smart-rename.reset-tab",
+        "title": "AI Smart Rename: Reset Current Tab to Original Title"
+      },
+      {
         "id": "ai-smart-rename.folder",
         "title": "AI Smart Rename: Rename Current Folder / Group"
       },
@@ -46,12 +50,28 @@
         "title": "AI Smart Rename: Rename All Tabs in Current Folder"
       },
       {
+        "id": "ai-smart-rename.style-folder",
+        "title": "AI Smart Rename: AI Style Current Folder (Icon & Color)"
+      },
+      {
         "id": "ai-smart-rename.clean-folders",
         "title": "AI Smart Rename: Clean Generic Folders & Groups"
       },
       {
         "id": "ai-smart-rename.clean-pinned",
         "title": "AI Smart Rename: Clean Verbose Pinned Sites"
+      },
+      {
+        "id": "ai-smart-rename.strip-badges",
+        "title": "AI Smart Rename: Strip (N) Notification Badges Now"
+      },
+      {
+        "id": "ai-smart-rename.toggle-badges",
+        "title": "AI Smart Rename: Toggle Auto-Strip (N) Badges"
+      },
+      {
+        "id": "ai-smart-rename.cycle-style",
+        "title": "AI Smart Rename: Cycle Naming Style (Concise / With Site / Minimal)"
       },
       {
         "id": "ai-smart-rename.undo",

@@ -1,4 +1,20 @@
 export type LanguageMode = "original" | "english";
+export type NamingStyle = "concise" | "with-site" | "minimal";
+export type GroupColor =
+  | "grey"
+  | "blue"
+  | "red"
+  | "yellow"
+  | "green"
+  | "pink"
+  | "purple"
+  | "cyan"
+  | "orange";
+
+export type FolderStyle = {
+  icon: string;
+  color: GroupColor;
+};
 
 export type SiteTab = {
   id: string;
@@ -30,6 +46,7 @@ export type FolderTarget = {
 export type RenameOptions = {
   pageSnippet?: string;
   languageMode?: LanguageMode;
+  namingStyle?: NamingStyle;
 };
 
 export const DEFAULT_LLM_URL = "http://127.0.0.1:18434/v1/chat/completions";
@@ -78,6 +95,26 @@ export function hostOf(url: string): string {
 
 export function hasNonAscii(text: string): boolean {
   return /[^\x00-\x7f]/.test(text);
+}
+
+export function stripNotificationBadge(title: string): string {
+  return (title || "").replace(NOTIF_PREFIX_RE, "").trim();
+}
+
+export function hasNotificationBadge(title: string): boolean {
+  return NOTIF_PREFIX_RE.test((title || "").trim());
+}
+
+export function healthUrlFromChatUrl(chatUrl: string): string {
+  const trimmed = (chatUrl || "").trim();
+  const m = /^(https?:\/\/[^/]+)/i.exec(trimmed);
+  return m ? `${m[1]}/health` : "http://127.0.0.1:18434/health";
+}
+
+export function matchesSearchQuery(haystack: string, query: string): boolean {
+  const needle = (query || "").trim().toLowerCase();
+  if (!needle) return true;
+  return (haystack || "").toLowerCase().includes(needle);
 }
 
 export function isGenericFolderName(name: string): boolean {
@@ -268,12 +305,33 @@ function buildRenameResponseFormat(
   };
 }
 
+function styleRuleFor(style: NamingStyle): { maxLen: number; rule: string } {
+  if (style === "minimal") {
+    return {
+      maxLen: 20,
+      rule: "Use an ultra-compact 1-2 word label (max 20 chars).",
+    };
+  }
+  if (style === "with-site") {
+    return {
+      maxLen: 36,
+      rule: 'Prefix the short specific title with the recognizable site/brand name and a middot when helpful (e.g. "YouTube · Rasterflesh AR", "GitHub · Bun PRs", max 36 chars).',
+    };
+  }
+  return {
+    maxLen: 34,
+    rule: "Use a crisp, specific 1-5 word label (max 34 chars).",
+  };
+}
+
 export function buildSiteRenamePayload(
   tab: SiteTab,
   model: string,
   options: RenameOptions = {},
 ): Record<string, unknown> {
   const languageMode = options.languageMode ?? "original";
+  const namingStyle = options.namingStyle ?? "concise";
+  const { maxLen, rule: styleRule } = styleRuleFor(namingStyle);
   const snippet = (options.pageSnippet ?? tab.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 320);
   const host = hostOf(tab.url) || "web";
   const lines: string[] = [];
@@ -283,10 +341,10 @@ export function buildSiteRenamePayload(
 
   const systemPrompt =
     languageMode === "english"
-      ? "Create a short, specific English browser tab label from the page title and content.\n" +
+      ? `Create a short, specific English browser tab label from the page title and content. ${styleRule}\n` +
         "Step 1 (subject): Extract ONLY the core specific book, product, video, article, repo, or page title in its original language (strip store names, author lists, publisher names, free-preview slogans, and notification counts).\n" +
-        'Step 2 (name): Always translate that exact "subject" into a crisp 1-5 word English Title Case label (max 34 chars). If the subject is already English, shorten it cleanly. NEVER fall back to just the website/store name.'
-      : "You create short, specific sidebar labels (1-5 words, max 34 chars) for browser tabs.\n" +
+        `Step 2 (name): Always translate that exact "subject" into English Title Case (max ${maxLen} chars). If already English, shorten cleanly. NEVER fall back to just the website/store name.`
+      : `You create short, specific sidebar labels for browser tabs. ${styleRule}\n` +
         "- Focus on the SPECIFIC book, product, video, article, repo, or page subject shown in the page content/title.\n" +
         "- NEVER name a specific item/product/book/video page after just the storefront or website domain.\n" +
         "- CRITICAL: Keep the EXACT same language and script as the page content/title (Japanese -> Japanese, Spanish -> Spanish, English -> English). NEVER translate non-English text into English.\n" +
@@ -299,7 +357,7 @@ export function buildSiteRenamePayload(
     max_tokens: languageMode === "english" ? 72 : 40,
     cache_prompt: true,
     chat_template_kwargs: { enable_thinking: false },
-    response_format: buildRenameResponseFormat(languageMode, 34, languageMode === "english"),
+    response_format: buildRenameResponseFormat(languageMode, maxLen, languageMode === "english"),
     messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: lines.join("\n") },
@@ -402,11 +460,39 @@ type WorkspaceNode = {
   name?: string;
   label?: string;
   title?: string;
+  customTitle?: string | null;
   url?: string;
   active?: boolean;
   pinned?: boolean;
   items?: WorkspaceNode[];
 };
+
+function collectCustomTitledIds(nodes: WorkspaceNode[] | undefined, out: Set<string>): void {
+  if (!Array.isArray(nodes)) return;
+  for (const node of nodes) {
+    if (node.id && typeof node.customTitle === "string" && node.customTitle.trim()) {
+      out.add(node.id);
+    }
+    if (Array.isArray(node.items)) collectCustomTitledIds(node.items, out);
+  }
+}
+
+export function extractWorkspaceCustomTitledIds(workspace: unknown): string[] {
+  const windows =
+    workspace && typeof workspace === "object"
+      ? (workspace as { windows?: Array<{ spaces?: Array<{ topApps?: WorkspaceNode[]; pinned?: WorkspaceNode[]; tabs?: WorkspaceNode[] }> }> }).windows
+      : null;
+  if (!Array.isArray(windows)) return [];
+  const out = new Set<string>();
+  for (const win of windows) {
+    for (const space of win.spaces || []) {
+      collectCustomTitledIds(space.topApps, out);
+      collectCustomTitledIds(space.pinned, out);
+      collectCustomTitledIds(space.tabs, out);
+    }
+  }
+  return Array.from(out);
+}
 
 function collectTabsFromNode(node: WorkspaceNode, out: SiteTab[]): void {
   for (const child of node.items || []) {
@@ -554,6 +640,114 @@ function safeParseCliReply(stdout: string): RawCliReply | null {
   } catch {
     return null;
   }
+}
+
+const VALID_GROUP_COLORS: GroupColor[] = [
+  "blue", "purple", "cyan", "green", "orange", "pink", "yellow", "red", "grey",
+];
+
+const FOLDER_STYLE_ICONS = [
+  "symbol:sparkles",
+  "symbol:book.closed.fill",
+  "symbol:play.tv",
+  "symbol:gamecontroller.fill",
+  "symbol:terminal.fill",
+  "symbol:server.rack",
+  "symbol:briefcase.fill",
+  "symbol:banknote.fill",
+  "symbol:music.note",
+  "symbol:newspaper.fill",
+  "symbol:hammer.fill",
+  "symbol:lightbulb.fill",
+  "symbol:mountain.2.fill",
+  "symbol:heart.fill",
+  "symbol:flask.fill",
+  "symbol:bag",
+  "symbol:folder",
+];
+
+const STYLE_RULES: Array<[RegExp, FolderStyle]> = [
+  [/(youtube|video|stream|twitch|netflix|watch|movie|anime|tv)/i, { icon: "symbol:play.tv", color: "red" }],
+  [/(book|novel|manga|bookwalker|read|wiki|paper|study|docs)/i, { icon: "symbol:book.closed.fill", color: "purple" }],
+  [/(github|gitlab|code|dev|rust|bun|typescript|python|terminal|api)/i, { icon: "symbol:terminal.fill", color: "blue" }],
+  [/(game|gaming|steam|itch\.io|proton|rpg|mod|playstation|nintendo)/i, { icon: "symbol:gamecontroller.fill", color: "orange" }],
+  [/(server|homelab|truenas|netbird|docker|proxmox|nas|infra|cloud)/i, { icon: "symbol:server.rack", color: "cyan" }],
+  [/(ai|llm|agent|claude|gemini|openai|qwen|hugging|model)/i, { icon: "symbol:sparkles", color: "purple" }],
+  [/(shop|amazon|cart|buy|store|deal|ebay|price)/i, { icon: "symbol:bag", color: "yellow" }],
+  [/(bank|finance|money|tax|invoice|budget|stock|crypto)/i, { icon: "symbol:banknote.fill", color: "green" }],
+  [/(travel|trip|hotel|flight|tokyo|kyoto|map|vacation)/i, { icon: "symbol:mountain.2.fill", color: "cyan" }],
+  [/(music|spotify|audio|podcast|soundcloud)/i, { icon: "symbol:music.note", color: "pink" }],
+  [/(news|reddit|hacker news|blog|substack|article)/i, { icon: "symbol:newspaper.fill", color: "grey" }],
+];
+
+export function suggestHeuristicFolderStyle(folder: FolderTarget): FolderStyle {
+  const corpus = [
+    folder.label,
+    folder.name,
+    ...folder.tabs.slice(0, 8).map((t) => `${t.title} ${hostOf(t.url)}`),
+  ].join(" ");
+  const matched = STYLE_RULES.find(([re]) => re.test(corpus));
+  return matched ? matched[1] : { icon: "symbol:folder", color: "blue" };
+}
+
+export function buildFolderStylePayload(folder: FolderTarget, model: string): Record<string, unknown> {
+  const sample = folder.tabs
+    .slice(0, 8)
+    .map((t, i) => `${i + 1}. ${(t.title || hostOf(t.url)).slice(0, 72)} (${hostOf(t.url)})`)
+    .join("\n");
+  return {
+    model,
+    temperature: 0,
+    max_tokens: 32,
+    cache_prompt: true,
+    chat_template_kwargs: { enable_thinking: false },
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: "folder_style",
+        strict: true,
+        schema: {
+          type: "object",
+          properties: {
+            icon: { type: "string", enum: FOLDER_STYLE_ICONS },
+            color: { type: "string", enum: VALID_GROUP_COLORS },
+          },
+          required: ["icon", "color"],
+          additionalProperties: false,
+        },
+      },
+    },
+    messages: [
+      {
+        role: "system",
+        content: "Pick the single best SF Symbol icon and matching group color for a browser tab folder based on its name and tabs.",
+      },
+      {
+        role: "user",
+        content: `Folder: ${folder.label || folder.name || "Untitled"}\nTabs:\n${sample}`,
+      },
+    ],
+  };
+}
+
+export function parseFolderStyleResponse(responseBody: string): FolderStyle | null {
+  try {
+    const parsed = JSON.parse(responseBody) as { choices?: Array<{ message?: { content?: string } }> };
+    const raw = (parsed.choices?.[0]?.message?.content || "")
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .trim();
+    if (!raw) return null;
+    const obj = JSON.parse(raw) as { icon?: unknown; color?: unknown };
+    if (
+      typeof obj.icon === "string" &&
+      FOLDER_STYLE_ICONS.includes(obj.icon) &&
+      typeof obj.color === "string" &&
+      VALID_GROUP_COLORS.includes(obj.color as GroupColor)
+    ) {
+      return { icon: obj.icon, color: obj.color as GroupColor };
+    }
+  } catch {}
+  return null;
 }
 
 export function parseCliApplyReply(

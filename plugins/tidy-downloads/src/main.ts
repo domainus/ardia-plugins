@@ -5,6 +5,7 @@ import { fetch } from "ardia/net";
 import { command, notify } from "ardia/chrome";
 import { fired } from "ardia/shortcuts";
 import { get, set } from "ardia/storage";
+import { readSharedAiPrefs, writeSharedAiPrefs } from "./shared-prefs";
 import {
   DEFAULT_LLM_MODEL,
   DEFAULT_LLM_URL,
@@ -63,6 +64,10 @@ async function readBoolSetting(key: string, fallback = true): Promise<boolean> {
 }
 
 async function getLanguageMode(): Promise<LanguageMode> {
+  const shared = await readSharedAiPrefs();
+  if (shared.languageMode === "english" || shared.languageMode === "original") {
+    return shared.languageMode;
+  }
   return (await get(LANGUAGE_MODE_KEY)) === "english" ? "english" : "original";
 }
 
@@ -161,12 +166,13 @@ type LlmConfig = {
 };
 
 async function loadLlmConfig(): Promise<LlmConfig> {
-  const [enabled, contentEnabled, visionEnabled, languageMode, customUrl, customModel, apiKey] =
+  const [enabled, contentEnabled, visionEnabled, languageMode, shared, customUrl, customModel, apiKey] =
     await Promise.all([
       readBoolSetting(LLM_ENABLED_KEY),
       readBoolSetting(CONTENT_ENABLED_KEY),
       readBoolSetting(VISION_ENABLED_KEY),
       getLanguageMode(),
+      readSharedAiPrefs(),
       get(LLM_URL_KEY),
       get(LLM_MODEL_KEY),
       get(LLM_API_KEY),
@@ -180,11 +186,14 @@ async function loadLlmConfig(): Promise<LlmConfig> {
     contentEnabled,
     visionEnabled,
     languageMode,
-    url: typeof customUrl === "string" && customUrl.trim() ? customUrl.trim() : DEFAULT_LLM_URL,
+    url:
+      typeof customUrl === "string" && customUrl.trim()
+        ? customUrl.trim()
+        : shared.llmUrl || DEFAULT_LLM_URL,
     model:
       typeof customModel === "string" && customModel.trim()
         ? customModel.trim()
-        : DEFAULT_LLM_MODEL,
+        : shared.llmModel || DEFAULT_LLM_MODEL,
     headers,
   };
 }
@@ -425,12 +434,12 @@ async function toggleSetting(key: string, onMsg: string, offMsg: string): Promis
 
 async function toggleLanguage(): Promise<void> {
   const next: LanguageMode = (await getLanguageMode()) === "english" ? "original" : "english";
-  await set(LANGUAGE_MODE_KEY, next);
+  await Promise.all([set(LANGUAGE_MODE_KEY, next), writeSharedAiPrefs({ languageMode: next })]);
   await notify(
     "Tidy Downloads",
     next === "english"
-      ? "Language mode: Translate filenames to English."
-      : "Language mode: Keep original language.",
+      ? "Language: English (synced across AI plugins)."
+      : "Language: Original (synced across AI plugins).",
   );
 }
 

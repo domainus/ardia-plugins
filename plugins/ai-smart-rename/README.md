@@ -1,21 +1,24 @@
-# AI Smart Rename (`v1.4.0`)
+# AI Smart Rename (`v2.0.0`)
 
-Intelligently renames tabs, pinned sites, tab groups, pinned folders, and Top Apps tile folders into crisp, scannable sidebar names using your local tiny LLM (`Qwen3.5-2B` via `http://127.0.0.1:18434/v1/chat/completions`) and live page content excerpts — with a toggleable right-side **AI Rename Panel**, instant offline heuristics, and a 30-step undo stack.
+Native-styled AI rename panel and shortcuts for Ardia Browser, powered by your local tiny LLM (`Qwen3.5-2B` at `http://127.0.0.1:18434`) + deep page content snapshots and offline heuristic fallbacks.
 
-## Features
-- **One-Click Sidebar Footer Icon (`✦`) & Side Panel (`⌘ ⌥ N` / `Ctrl+Alt+N`):** Click the native-styled `✦` icon in the bottom-right sidebar footer (default Slot 3, clear of Mutagen Sync & Live Sports, customizable via `Cycle Footer Icon Position`) to toggle a solid right-side panel listing every folder, tab group, pinned site, and open tab with one-click **✦ Rename** buttons, **Clean Folders** / **Clean Pinned**, **EN / Orig** language toggle, and **Undo**.
-- **Rename Current Tab / Site (`Mod+Alt+R`):** Turns noisy page titles (`(14) Pull requests · oven-sh/bun · GitHub`) into crisp sidebar names (`Bun PRs`) using URL, title, and page content.
-- **Rename Current Folder / Group (`Mod+Alt+G`):** Synthesizes a 1–3 word category label for the active tab's tab group, pinned folder, or Top Apps tile folder based on all tabs inside it.
-- **Batch Cleanup:** Clean all generic/unnamed folders & groups or verbose pinned sites in the current window in parallel batches.
-- **Language Mode:** Toggle between **Original** (keeps Japanese, Spanish, etc. in their native script) and **English** (translates names to English Title Case).
-- **Undo Stack:** Restores previous single or batch renames across tabs, groups, and folders.
+## Highlights
+- **One-click `✦` Sidebar Footer Icon** (active highlight when panel is open) & **Toggleable Right-Side AI Rename Panel** (`⌘⌥N` / `Ctrl+Alt+N`).
+- **Live Local LLM Status Dot** in the panel header (green = `ardia-tiny` online, amber = heuristic fallback).
+- **Expandable Folder Cards**: Click any folder to inspect and rename/reset individual tabs inside, or run one-click **`✦ Name`**, **`✦ N Tabs`** (with live `3/7…` progress and atomic batch apply), or **`✦ Style`** (AI-picked SF Symbol icon + group color).
+- **Search & Smart Filters**: Native `TextInput` search bar + **`Messy`** filter pill + **`(N)`** 0ms local notification-badge stripper toggle.
+- **Per-Item Controls**: Lock (`🔒`) any hand-named tab or folder so batch actions skip it, see inline `Old → New` diff strips, and click **`↺`** on any custom-renamed tab/folder to restore its original Ardia page title or auto-label.
+- **Naming Styles & Cross-Plugin Language Sync**: Cycle **`Concise` / `Site` / `Min`** and **`EN` / `Orig`** right in the header; preferences sync automatically with `topic-tidy-tabs` and `tidy-downloads` via `~/.config/ardia/ardia-ai-prefs.json`.
+- **Original Title Recovery**: Persists every tab's true page title (and reads live `document.title` from 24KB snapshots) so re-running Rename never degrades on already-renamed tabs.
+- **30-Step Atomic Undo**: One click restores single renames, whole-folder tab batches, and AI folder styling.
 
-## Commands & Shortcuts
-- `AI Smart Rename: Rename Current Tab / Site` (`Mod+Alt+R`)
-- `AI Smart Rename: Rename Current Folder / Group` (`Mod+Alt+G`)
-- `AI Smart Rename: Clean Generic Folders & Groups`
-- `AI Smart Rename: Clean Verbose Pinned Sites`
-- `AI Smart Rename: Undo Last Rename`
-- `AI Smart Rename: Toggle Tiny LLM Naming`
-- `AI Smart Rename: Toggle Page Content Context`
-- `AI Smart Rename: Toggle Language (English / Original)`
+## Shortcuts & Commands
+| Shortcut | Command | Action |
+| --- | --- | --- |
+| `⌘⌥N` / `Ctrl+Alt+N` | `ai-smart-rename.panel` | Toggle the right-side AI Rename Panel |
+| `⌘⌥R` / `Ctrl+Alt+R` | `ai-smart-rename.tab` | Rename the active tab / pinned site |
+| `⌘⌥G` / `Ctrl+Alt+G` | `ai-smart-rename.folder` | Rename the active tab's folder / group |
+| Command Bar (`⌘K`) | `ai-smart-rename.folder-tabs` | Rename all unlocked tabs in the active folder |
+| Command Bar (`⌘K`) | `ai-smart-rename.style-folder` | AI-pick matching icon & color for the active folder |
+| Command Bar (`⌘K`) | `ai-smart-rename.strip-badges` | Strip `(N)` notification prefixes locally in 0ms |
+| Command Bar (`⌘K`) | `ai-smart-rename.undo` | Undo last single or batch rename/style |

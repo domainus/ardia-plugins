@@ -2,20 +2,28 @@ import { describe, expect, test } from "bun:test";
 import {
   buildArdiaBinCandidates,
   buildFolderRenamePayload,
+  buildFolderStylePayload,
   buildSiteRenamePayload,
   extractHtmlMetadataSnippet,
   extractSnapshotSnippet,
   extractSnapshotTitle,
   extractTargetId,
+  extractWorkspaceCustomTitledIds,
   extractWorkspaceFolders,
+  hasNotificationBadge,
+  healthUrlFromChatUrl,
   isGenericFolderName,
   isMessySiteTitle,
   isPublicHttpUrl,
+  matchesSearchQuery,
   parseCliApplyReply,
+  parseFolderStyleResponse,
   parseRenameResponse,
   sanitizeDisplayName,
   shouldCleanFolder,
+  stripNotificationBadge,
   suggestHeuristicFolderName,
+  suggestHeuristicFolderStyle,
   suggestHeuristicSiteName,
 } from "../plugins/ai-smart-rename/src/rename";
 
@@ -204,5 +212,73 @@ describe("ai-smart-rename", () => {
     expect(extractSnapshotTitle({ title: "  巨乳エルフ母娘催眠 - BOOK WALKER  " })).toBe(
       "巨乳エルフ母娘催眠 - BOOK WALKER",
     );
+  });
+
+  test("supports badge stripping, naming styles, folder styling, health URL, search, and customTitle detection", () => {
+    expect(hasNotificationBadge("(145) Exploring Video - YouTube")).toBe(true);
+    expect(stripNotificationBadge("(145) Exploring Video - YouTube")).toBe(
+      "Exploring Video - YouTube",
+    );
+    expect(stripNotificationBadge("[3] Inbox")).toBe("Inbox");
+    expect(hasNotificationBadge("Clean Title")).toBe(false);
+
+    expect(healthUrlFromChatUrl("http://127.0.0.1:18434/v1/chat/completions")).toBe(
+      "http://127.0.0.1:18434/health",
+    );
+    expect(matchesSearchQuery("YouTube · Rasterflesh", "raster")).toBe(true);
+    expect(matchesSearchQuery("YouTube · Rasterflesh", "github")).toBe(false);
+
+    const siteMin = buildSiteRenamePayload(
+      { id: "1", url: "https://github.com/oven-sh/bun", title: "Bun" },
+      "ardia-tiny",
+      { namingStyle: "minimal", languageMode: "original" },
+    ) as { messages: Array<{ content: string }> };
+    expect(siteMin.messages[0].content).toContain("max 20 chars");
+
+    const ytFolder = {
+      kind: "group" as const,
+      id: "g-yt",
+      name: "",
+      label: "YouTube",
+      tabs: [{ id: "t1", url: "https://youtube.com/watch?v=1", title: "Video" }],
+    };
+    expect(suggestHeuristicFolderStyle(ytFolder)).toEqual({
+      icon: "symbol:play.tv",
+      color: "red",
+    });
+    const stylePayload = buildFolderStylePayload(ytFolder, "ardia-tiny") as {
+      response_format: { type: string };
+    };
+    expect(stylePayload.response_format.type).toBe("json_schema");
+    expect(
+      parseFolderStyleResponse(
+        JSON.stringify({
+          choices: [{ message: { content: '{"icon":"symbol:book.closed.fill","color":"purple"}' } }],
+        }),
+      ),
+    ).toEqual({ icon: "symbol:book.closed.fill", color: "purple" });
+
+    const customIds = extractWorkspaceCustomTitledIds({
+      windows: [
+        {
+          spaces: [
+            {
+              pinned: [{ id: "t-pin", customTitle: "Linear" }],
+              tabs: [
+                {
+                  type: "group",
+                  id: "g1",
+                  items: [
+                    { id: "t-renamed", customTitle: "Elf Book" },
+                    { id: "t-plain", customTitle: null },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(customIds).toEqual(["t-pin", "t-renamed"]);
   });
 });

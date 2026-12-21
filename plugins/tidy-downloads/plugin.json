@@ -2,7 +2,7 @@
   "manifest": 3,
   "id": "tidy-downloads",
   "name": "Tidy Downloads",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Automatically renames generic or messy finished downloads using a tiny local multimodal LLM (visual image inspection + page content context), English/original language mode, instant heuristic fallback, and one-step undo.",
   "main": "src/main.ts",
   "capabilities": {

@@ -11,6 +11,7 @@ import { fetch } from "ardia/net";
 import { notify } from "ardia/chrome";
 import { get, set } from "ardia/storage";
 import { callArdiaApply } from "./ardia-cli";
+import { readSharedAiPrefs, writeSharedAiPrefs } from "./shared-prefs";
 import {
   DEFAULT_LLM_MODEL,
   DEFAULT_LLM_URL,
@@ -155,6 +156,10 @@ async function readBoolSetting(key: string, defaultValue = true): Promise<boolea
 }
 
 async function getLanguageMode(): Promise<LanguageMode> {
+  const shared = await readSharedAiPrefs();
+  if (shared.languageMode === "english" || shared.languageMode === "original") {
+    return shared.languageMode;
+  }
   return (await get(LANGUAGE_MODE_KEY)) === "english" ? "english" : "original";
 }
 
@@ -232,7 +237,8 @@ async function loadClusterLlmConfig(): Promise<{
   languageMode: LanguageMode;
   headers: Record<string, string>;
 }> {
-  const [customUrl, customModel, apiKey, languageMode] = await Promise.all([
+  const [shared, customUrl, customModel, apiKey, languageMode] = await Promise.all([
+    readSharedAiPrefs(),
     get(LLM_URL_KEY),
     get(LLM_MODEL_KEY),
     get(LLM_API_KEY),
@@ -243,11 +249,14 @@ async function loadClusterLlmConfig(): Promise<{
     headers["Authorization"] = `Bearer ${apiKey.trim()}`;
   }
   return {
-    url: typeof customUrl === "string" && customUrl.trim() ? customUrl.trim() : DEFAULT_LLM_URL,
+    url:
+      typeof customUrl === "string" && customUrl.trim()
+        ? customUrl.trim()
+        : shared.llmUrl || DEFAULT_LLM_URL,
     model:
       typeof customModel === "string" && customModel.trim()
         ? customModel.trim()
-        : DEFAULT_LLM_MODEL,
+        : shared.llmModel || DEFAULT_LLM_MODEL,
     languageMode,
     headers,
   };
@@ -454,11 +463,11 @@ export async function toggleContent(): Promise<void> {
 
 export async function toggleLanguage(): Promise<void> {
   const next: LanguageMode = (await getLanguageMode()) === "english" ? "original" : "english";
-  await set(LANGUAGE_MODE_KEY, next);
+  await Promise.all([set(LANGUAGE_MODE_KEY, next), writeSharedAiPrefs({ languageMode: next })]);
   await notify(
     "Topic Tidy Tabs",
     next === "english"
-      ? "Language mode: Translate group names to English."
-      : "Language mode: Keep original language.",
+      ? "Language: English (synced across AI plugins)."
+      : "Language: Original (synced across AI plugins).",
   );
 }
