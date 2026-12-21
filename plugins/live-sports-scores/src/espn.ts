@@ -1,6 +1,8 @@
 import { LEAGUE_BY_ID, normalizeTeamKey, teamKey } from "./leagues";
 import type {
+  DateSlate,
   GamePhase,
+  GameSituation,
   GameSummary,
   LeagueId,
   SportsPrefs,
@@ -28,19 +30,34 @@ interface RawEspnScoreObj {
 }
 
 interface RawEspnCompetitor {
+  id?: string;
   homeAway?: string;
   score?: string | number | RawEspnScoreObj;
   winner?: boolean;
   order?: number;
   team?: {
+    id?: string;
     abbreviation?: string;
     shortDisplayName?: string;
     displayName?: string;
+    color?: string;
     logo?: string;
     logos?: Array<{ href?: string }>;
   };
   athlete?: { shortName?: string; displayName?: string };
   records?: Array<{ summary?: string }>;
+}
+
+interface RawEspnSituation {
+  possession?: string;
+  isRedZone?: boolean;
+  shortDownDistanceText?: string;
+  downDistanceText?: string;
+  possessionText?: string;
+  balls?: number;
+  strikes?: number;
+  outs?: number;
+  lastPlay?: { text?: string };
 }
 
 interface RawEspnCompetition {
@@ -57,6 +74,7 @@ interface RawEspnCompetition {
   };
   competitors?: RawEspnCompetitor[];
   broadcasts?: Array<{ names?: string[] }>;
+  situation?: RawEspnSituation;
 }
 
 interface RawEspnEvent {
@@ -73,8 +91,27 @@ export interface ScoreboardParseResult {
   games: GameSummary[];
 }
 
-export function scoreboardUrl(league: LeagueId): string {
-  return `${ESPN_BASE}/${LEAGUE_BY_ID[league].espnPath}/scoreboard`;
+export function formatEspnDateParam(
+  slate: DateSlate,
+  nowMs = Date.now(),
+): string | null {
+  if (slate === "today") return null;
+  const d = new Date(nowMs);
+  d.setDate(d.getDate() + (slate === "yesterday" ? -1 : 1));
+  const y = String(d.getFullYear());
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}${m}${day}`;
+}
+
+export function scoreboardUrl(
+  league: LeagueId,
+  slate: DateSlate = "today",
+  nowMs = Date.now(),
+): string {
+  const base = `${ESPN_BASE}/${LEAGUE_BY_ID[league].espnPath}/scoreboard`;
+  const dateParam = formatEspnDateParam(slate, nowMs);
+  return dateParam ? `${base}?dates=${dateParam}` : base;
 }
 
 export function teamsUrl(league: LeagueId): string {
@@ -120,14 +157,40 @@ function extractTeamLogo(team: NonNullable<RawEspnCompetitor["team"]>): string |
   return toCompactLogoUrl(firstHref);
 }
 
-function parseTeamSide(comp: RawEspnCompetitor | undefined): TeamSide | null {
+const HEX_COLOR_RE = /^#?[0-9a-fA-F]{6}$/;
+
+export function normalizeHexColor(raw: unknown): string | null {
+  const s = readString(raw);
+  if (!HEX_COLOR_RE.test(s)) return null;
+  const hex = s.startsWith("#") ? s.slice(1) : s;
+  return `#${hex.toLowerCase()}`;
+}
+
+function applyTeamExtras(
+  side: TeamSide,
+  comp: RawEspnCompetitor,
+  team: NonNullable<RawEspnCompetitor["team"]>,
+  possessionId: string,
+): TeamSide {
+  const teamId = readString(team.id) || readString(comp.id);
+  const color = normalizeHexColor(team.color);
+  if (teamId) side.id = teamId;
+  if (color) side.color = color;
+  if (possessionId && teamId && possessionId === teamId) side.hasPossession = true;
+  return side;
+}
+
+function parseTeamSide(
+  comp: RawEspnCompetitor | undefined,
+  possessionId: string,
+): TeamSide | null {
   if (!comp || typeof comp !== "object") return null;
   const team = comp.team && typeof comp.team === "object" ? comp.team : {};
   const abbr = readString(team.abbreviation).toUpperCase();
   const name = readString(team.shortDisplayName) || readString(team.displayName) || abbr;
   if (!abbr && !name) return null;
   const firstRecord = Array.isArray(comp.records) ? comp.records[0] : undefined;
-  return {
+  const side: TeamSide = {
     abbr: abbr || name.slice(0, 4).toUpperCase(),
     name,
     score: readScore(comp.score),
@@ -135,6 +198,7 @@ function parseTeamSide(comp: RawEspnCompetitor | undefined): TeamSide | null {
     winner: comp.winner === true,
     logo: extractTeamLogo(team),
   };
+  return applyTeamExtras(side, comp, team, possessionId);
 }
 
 function extractEventLines(comp: RawEspnCompetition): string[] {
@@ -242,6 +306,53 @@ function pickCompetition(raw: RawEspnEvent): RawEspnCompetition | null {
   return live ?? raw.competitions[0] ?? null;
 }
 
+function formatBaseballSituation(sit: RawEspnSituation): string | null {
+  const parts: string[] = [];
+  if (typeof sit.outs === "number" && Number.isFinite(sit.outs)) {
+    parts.push(`${sit.outs} ${sit.outs === 1 ? "Out" : "Outs"}`);
+  }
+  if (
+    typeof sit.balls === "number" &&
+    typeof sit.strikes === "number" &&
+    Number.isFinite(sit.balls) &&
+    Number.isFinite(sit.strikes)
+  ) {
+    parts.push(`${sit.balls}-${sit.strikes}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function truncatePlayText(raw: string): string | null {
+  if (!raw) return null;
+  return raw.length > 96 ? `${raw.slice(0, 93)}…` : raw;
+}
+
+function resolveSituationSummary(sit: RawEspnSituation, isRedZone: boolean): string | null {
+  const downText =
+    readString(sit.shortDownDistanceText) ||
+    readString(sit.downDistanceText) ||
+    readString(sit.possessionText);
+  return downText || formatBaseballSituation(sit) || (isRedZone ? "Red Zone" : null);
+}
+
+function extractSituation(
+  comp: RawEspnCompetition,
+  phase: GamePhase,
+): { possessionId: string; situation: GameSituation | null } {
+  if (phase !== "live" || !comp.situation || typeof comp.situation !== "object") {
+    return { possessionId: "", situation: null };
+  }
+  const sit = comp.situation;
+  const possessionId = readString(sit.possession);
+  const isRedZone = sit.isRedZone === true;
+  const summary = resolveSituationSummary(sit, isRedZone);
+  const lastPlay = truncatePlayText(readString(sit.lastPlay?.text));
+  if (!summary && !lastPlay && !isRedZone) {
+    return { possessionId, situation: null };
+  }
+  return { possessionId, situation: { summary, lastPlay, isRedZone } };
+}
+
 function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | null {
   if (!raw || typeof raw !== "object" || !readString(raw.id)) return null;
   const comp = pickCompetition(raw);
@@ -252,8 +363,9 @@ function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | nu
   const { homeRaw, awayRaw } = findHomeAway(competitors);
   const startTimeMs = parseStartTime(raw.date);
   const status = parseStatusInfo(comp, startTimeMs);
+  const { possessionId, situation } = extractSituation(comp, status.phase);
 
-  return {
+  const summary: GameSummary = {
     id: `${league}:${readString(raw.id)}`,
     league,
     leagueLabel: cfg.label,
@@ -261,13 +373,15 @@ function parseSingleEvent(league: LeagueId, raw: RawEspnEvent): GameSummary | nu
     phase: status.phase,
     statusText: status.text,
     shortName: readString(raw.shortName) || readString(raw.name),
-    away: cfg.kind === "team" ? parseTeamSide(awayRaw) : null,
-    home: cfg.kind === "team" ? parseTeamSide(homeRaw) : null,
+    away: cfg.kind === "team" ? parseTeamSide(awayRaw, possessionId) : null,
+    home: cfg.kind === "team" ? parseTeamSide(homeRaw, possessionId) : null,
     eventLines: cfg.kind === "event" ? extractEventLines(comp) : [],
     broadcast: extractBroadcast(comp),
     url: pickGameUrl(raw.links),
     startTimeMs,
   };
+  if (situation) summary.situation = situation;
+  return summary;
 }
 
 export function parseEspnScoreboardStrict(
@@ -430,6 +544,30 @@ export function detectScoreNotifications(
     }
   }
   return alerts;
+}
+
+function scoreTickedUp(prev: TeamSide | null, next: TeamSide | null): boolean {
+  if (!prev || !next) return false;
+  const prevNum = Number(prev.score);
+  const nextNum = Number(next.score);
+  return Number.isFinite(prevNum) && Number.isFinite(nextNum) && nextNum > prevNum;
+}
+
+export function detectScoreIncreases(
+  prevGames: readonly GameSummary[],
+  nextGames: readonly GameSummary[],
+): string[] {
+  if (prevGames.length === 0) return [];
+  const prevById = new Map(prevGames.map((g) => [g.id, g]));
+  const flashed: string[] = [];
+  for (const next of nextGames) {
+    if (next.phase !== "live" || next.kind !== "team") continue;
+    const prev = prevById.get(next.id);
+    if (!prev) continue;
+    if (scoreTickedUp(prev.away, next.away)) flashed.push(`${next.id}:away`);
+    if (scoreTickedUp(prev.home, next.home)) flashed.push(`${next.id}:home`);
+  }
+  return flashed;
 }
 
 export function collectLiveTeams(games: readonly GameSummary[]): TeamOption[] {

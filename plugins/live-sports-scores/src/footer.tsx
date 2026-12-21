@@ -7,14 +7,21 @@ import {
   getSnapshot,
   openOnboarding,
   refreshScores,
+  restoreAutoPinnedGames,
   subscribeView,
+  toggleAutoCycleLiveCard,
   togglePopover,
+  triggerCardStepCommand,
 } from "./store";
 
 function handleCommandId(id: string): void {
   if (id === "live-sports-scores.toggle") togglePopover();
   else if (id === "live-sports-scores.refresh") void refreshScores();
   else if (id === "live-sports-scores.setup") openOnboarding();
+  else if (id === "live-sports-scores.next") triggerCardStepCommand(1);
+  else if (id === "live-sports-scores.prev") triggerCardStepCommand(-1);
+  else if (id === "live-sports-scores.restore-pins") void restoreAutoPinnedGames();
+  else if (id === "live-sports-scores.toggle-cycle") void toggleAutoCycleLiveCard();
 }
 
 export default function LiveSportsFooterOverlay(_props: unknown, cx: ViewContext) {

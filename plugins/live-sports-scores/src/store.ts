@@ -4,6 +4,7 @@ import { fetch } from "ardia/net";
 import { get, set } from "ardia/storage";
 import {
   computePollDelayMs,
+  detectScoreIncreases,
   detectScoreNotifications,
   parseEspnScoreboardStrict,
   parseEspnTeams,
@@ -13,7 +14,14 @@ import {
   teamsUrl,
 } from "./espn";
 import { DEFAULT_PREFS, LEAGUE_BY_ID, sanitizePrefs } from "./leagues";
-import type { GameSummary, LeagueId, SportsPrefs, TeamOption } from "./leagues";
+import type {
+  DateSlate,
+  GameSummary,
+  LeagueFilter,
+  LeagueId,
+  SportsPrefs,
+  TeamOption,
+} from "./leagues";
 import { stepClampedIndex } from "./gesture";
 
 const STORAGE_KEY = "prefs.v1";
@@ -28,15 +36,21 @@ export interface StoreSnapshot {
   ready: boolean;
   prefs: SportsPrefs;
   games: GameSummary[];
+  slateGames: GameSummary[];
+  selectedSlate: DateSlate;
+  slateLoading: boolean;
   liveCardGames: GameSummary[];
+  scoreFlashes: Record<string, number>;
   loading: boolean;
   error: string | null;
   staleLeagues: LeagueId[];
   updatedAt: string;
   popoverOpen: boolean;
   onboardingOpen: boolean;
-  selectedLeague: LeagueId | "all";
+  selectedLeague: LeagueFilter;
   activeCardGameId: string | null;
+  cardPulseSeq: number;
+  cardPulseDir: -1 | 1;
   teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
   loadingTeams: LeagueId[];
   teamErrors: LeagueId[];
@@ -51,6 +65,7 @@ export type EditableOnboardingPrefs = Pick<
   | "favoriteTeams"
   | "autoPinFavorites"
   | "notifyFavorites"
+  | "autoCycleLiveCard"
 >;
 
 type Listener = () => void;
@@ -60,7 +75,11 @@ let state: StoreSnapshot = {
   ready: false,
   prefs: { ...DEFAULT_PREFS },
   games: [],
+  slateGames: [],
+  selectedSlate: "today",
+  slateLoading: false,
   liveCardGames: [],
+  scoreFlashes: {},
   loading: false,
   error: null,
   staleLeagues: [],
@@ -69,6 +88,8 @@ let state: StoreSnapshot = {
   onboardingOpen: false,
   selectedLeague: "all",
   activeCardGameId: null,
+  cardPulseSeq: 0,
+  cardPulseDir: 1,
   teamsByLeague: {},
   loadingTeams: [],
   teamErrors: [],
@@ -77,7 +98,14 @@ let state: StoreSnapshot = {
 
 let booted = false;
 let prefsGeneration = 0;
+let slateGeneration = 0;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
+let flashTimer: ReturnType<typeof setTimeout> | null = null;
+let autoCycleTimer: ReturnType<typeof setInterval> | null = null;
+let wakeTimer: ReturnType<typeof setInterval> | null = null;
+let lastWakeBeatAt = Date.now();
+let cardHovered = false;
+let manualPauseUntil = 0;
 let fetchInFlight = false;
 let refreshQueued = false;
 let liveCardHandle: unknown = null;
@@ -270,13 +298,16 @@ function deriveGameState(prefs: SportsPrefs): {
   };
 }
 
-async function fetchLeagueGames(league: LeagueId): Promise<{
+async function fetchLeagueGames(
+  league: LeagueId,
+  slate: DateSlate = "today",
+): Promise<{
   league: LeagueId;
   games: GameSummary[];
   ok: boolean;
 }> {
   try {
-    const res = await fetch(scoreboardUrl(league), {
+    const res = await fetch(scoreboardUrl(league, slate), {
       method: "GET",
       headers: ESPN_HEADERS,
       timeoutMs: 8000,
@@ -289,6 +320,73 @@ async function fetchLeagueGames(league: LeagueId): Promise<{
   } catch {
     return { league, games: [], ok: false };
   }
+}
+
+const SCORE_FLASH_MS = 2800;
+const AUTO_CYCLE_MS = 14_000;
+const MANUAL_PAUSE_MS = 25_000;
+const WAKE_BEAT_MS = 30_000;
+const WAKE_DRIFT_MS = 75_000;
+
+function recordScoreFlashes(keys: readonly string[]): void {
+  if (keys.length === 0) return;
+  const expiresAt = Date.now() + SCORE_FLASH_MS;
+  const next: Record<string, number> = { ...state.scoreFlashes };
+  for (const key of keys) next[key] = expiresAt;
+  setState({ scoreFlashes: next });
+  if (flashTimer !== null) clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    flashTimer = null;
+    const now = Date.now();
+    const kept: Record<string, number> = {};
+    for (const [k, exp] of Object.entries(state.scoreFlashes)) {
+      if (exp > now) kept[k] = exp;
+    }
+    setState({ scoreFlashes: kept });
+  }, SCORE_FLASH_MS + 80);
+}
+
+function shouldAutoCycle(): boolean {
+  if (!state.prefs.autoCycleLiveCard || cardHovered) return false;
+  const liveCount = state.liveCardGames.filter((g) => g.phase === "live").length;
+  return liveCount >= 2;
+}
+
+function syncAutoCycleTimer(): void {
+  if (!shouldAutoCycle()) {
+    if (autoCycleTimer !== null) {
+      clearInterval(autoCycleTimer);
+      autoCycleTimer = null;
+    }
+    return;
+  }
+  if (autoCycleTimer !== null) return;
+  autoCycleTimer = setInterval(() => {
+    if (!shouldAutoCycle() || Date.now() < manualPauseUntil) return;
+    const list = state.liveCardGames;
+    if (list.length <= 1) return;
+    const idx = list.findIndex((g) => g.id === state.activeCardGameId);
+    const base = idx === -1 ? 0 : idx;
+    const nextIdx = (base + 1) % list.length;
+    setState({
+      activeCardGameId: list[nextIdx].id,
+      cardPulseSeq: state.cardPulseSeq + 1,
+      cardPulseDir: nextIdx > base ? 1 : -1,
+    });
+  }, AUTO_CYCLE_MS);
+}
+
+function startWakeHeartbeat(): void {
+  if (wakeTimer !== null) return;
+  lastWakeBeatAt = Date.now();
+  wakeTimer = setInterval(() => {
+    const now = Date.now();
+    const elapsed = now - lastWakeBeatAt;
+    lastWakeBeatAt = now;
+    if (elapsed > WAKE_DRIFT_MS && state.prefs.onboarded) {
+      void refreshScores();
+    }
+  }, WAKE_BEAT_MS);
 }
 
 function emitNotifications(
@@ -391,7 +489,9 @@ export async function refreshScores(): Promise<void> {
 
   try {
     const prevGames = state.games;
-    const results = await Promise.all(targetLeagues.map(fetchLeagueGames));
+    const results = await Promise.all(
+      targetLeagues.map((league) => fetchLeagueGames(league, "today")),
+    );
     if (gen !== prefsGeneration) return;
 
     const failed: LeagueId[] = [];
@@ -416,6 +516,7 @@ export async function refreshScores(): Promise<void> {
       updatedAt: anyOk ? `Updated ${formatClock(new Date())}` : state.updatedAt,
     });
     if (anyOk) {
+      recordScoreFlashes(detectScoreIncreases(prevGames, derived.games));
       emitNotifications(prevGames, derived.games);
       void prefetchGameLogos(derived.liveCardGames, derived.games);
     }
@@ -423,6 +524,7 @@ export async function refreshScores(): Promise<void> {
     fetchInFlight = false;
     if (state.loading) setState({ loading: false });
     await reconcileDynamicChrome();
+    syncAutoCycleTimer();
     if (refreshQueued) {
       refreshQueued = false;
       void refreshScores();
@@ -451,6 +553,8 @@ export async function bootStore(): Promise<void> {
   });
 
   await reconcileDynamicChrome();
+  startWakeHeartbeat();
+  syncAutoCycleTimer();
   if (!needsSetup) {
     void refreshScores();
   }
@@ -512,8 +616,10 @@ export async function completeOnboarding(
     if (gamesByLeague[league]) prunedCache[league] = gamesByLeague[league];
   }
   gamesByLeague = prunedCache;
-  const validFilter =
-    state.selectedLeague === "all" || enabledSet.has(state.selectedLeague)
+  const validFilter: LeagueFilter =
+    state.selectedLeague === "all" ||
+    (state.selectedLeague === "starred" && merged.favoriteTeams.length > 0) ||
+    (state.selectedLeague !== "starred" && enabledSet.has(state.selectedLeague))
       ? state.selectedLeague
       : "all";
   const derived = deriveGameState(merged);
@@ -523,6 +629,8 @@ export async function completeOnboarding(
     onboardingOpen: false,
     popoverOpen: true,
     selectedLeague: validFilter,
+    selectedSlate: "today",
+    slateGames: [],
     games: derived.games,
     liveCardGames: derived.liveCardGames,
     activeCardGameId: derived.activeCardGameId,
@@ -530,6 +638,7 @@ export async function completeOnboarding(
   });
   await persistPrefs(merged);
   await reconcileDynamicChrome();
+  syncAutoCycleTimer();
   void refreshScores();
 }
 
@@ -561,6 +670,7 @@ export async function togglePinGame(gameId: string): Promise<void> {
   });
   await persistPrefs(nextPrefs);
   await reconcileDynamicChrome();
+  syncAutoCycleTimer();
   scheduleNextPoll();
 }
 
@@ -572,29 +682,114 @@ export async function toggleFavoriteTeam(key: string): Promise<void> {
     : [...existing, key];
   const nextPrefs = sanitizePrefs({ ...state.prefs, favoriteTeams });
   const derived = deriveGameState(nextPrefs);
+  const nextFilter: LeagueFilter =
+    state.selectedLeague === "starred" && nextPrefs.favoriteTeams.length === 0
+      ? "all"
+      : state.selectedLeague;
   setState({
     prefs: nextPrefs,
+    selectedLeague: nextFilter,
     games: derived.games,
     liveCardGames: derived.liveCardGames,
     activeCardGameId: derived.activeCardGameId,
   });
   await persistPrefs(nextPrefs);
   await reconcileDynamicChrome();
+  syncAutoCycleTimer();
   scheduleNextPoll();
 }
 
-export function selectLeagueFilter(league: LeagueId | "all"): void {
+export function selectLeagueFilter(league: LeagueFilter): void {
   setState({ selectedLeague: league });
+}
+
+export async function selectDateSlate(slate: DateSlate): Promise<void> {
+  if (slate === "today") {
+    slateGeneration += 1;
+    setState({ selectedSlate: "today", slateGames: [], slateLoading: false });
+    void refreshScores();
+    return;
+  }
+  const gen = ++slateGeneration;
+  setState({ selectedSlate: slate, slateLoading: true });
+  const targetLeagues = [...state.prefs.leagues];
+  const results = await Promise.all(
+    targetLeagues.map((league) => fetchLeagueGames(league, slate)),
+  );
+  if (gen !== slateGeneration) return;
+  const combined: GameSummary[] = [];
+  for (const r of results) {
+    if (r.ok) combined.push(...r.games);
+  }
+  const sorted = sortGames(combined, state.prefs.favoriteTeams, state.prefs.pinnedGameIds);
+  setState({ slateGames: sorted, slateLoading: false });
+  void prefetchGameLogos([], sorted);
+}
+
+export function noteManualCardInteraction(): void {
+  manualPauseUntil = Date.now() + MANUAL_PAUSE_MS;
+}
+
+export function setCardHovered(hovered: boolean): void {
+  if (cardHovered === hovered) return;
+  cardHovered = hovered;
+  syncAutoCycleTimer();
 }
 
 export function stepCardIndex(delta: number): void {
   const list = state.liveCardGames;
   if (list.length <= 1 || delta === 0) return;
+  noteManualCardInteraction();
   const idx = list.findIndex((g) => g.id === state.activeCardGameId);
   const base = idx === -1 ? 0 : idx;
   const nextIdx = stepClampedIndex(base, list.length, delta);
   if (nextIdx === base) return;
   setState({ activeCardGameId: list[nextIdx].id });
+}
+
+export function triggerCardStepCommand(delta: -1 | 1): void {
+  const list = state.liveCardGames;
+  if (list.length <= 1) return;
+  noteManualCardInteraction();
+  const idx = list.findIndex((g) => g.id === state.activeCardGameId);
+  const base = idx === -1 ? 0 : idx;
+  const nextIdx = stepClampedIndex(base, list.length, delta);
+  if (nextIdx === base) return;
+  setState({
+    activeCardGameId: list[nextIdx].id,
+    cardPulseSeq: state.cardPulseSeq + 1,
+    cardPulseDir: delta,
+  });
+}
+
+export async function restoreAutoPinnedGames(): Promise<void> {
+  const count = dismissedAutoPins.size;
+  if (count === 0) {
+    void notify("Live Sports", "No dismissed favorite games to restore.");
+    return;
+  }
+  dismissedAutoPins.clear();
+  const derived = deriveGameState(state.prefs);
+  setState({
+    games: derived.games,
+    liveCardGames: derived.liveCardGames,
+    activeCardGameId: derived.activeCardGameId,
+  });
+  await reconcileDynamicChrome();
+  syncAutoCycleTimer();
+  void notify("Live Sports", "Restored auto-pinned favorite games.");
+}
+
+export async function toggleAutoCycleLiveCard(): Promise<void> {
+  const nextVal = !state.prefs.autoCycleLiveCard;
+  const nextPrefs: SportsPrefs = { ...state.prefs, autoCycleLiveCard: nextVal };
+  setState({ prefs: nextPrefs });
+  await persistPrefs(nextPrefs);
+  syncAutoCycleTimer();
+  void notify(
+    "Live Sports",
+    nextVal ? "Auto-cycle live pinned games: On (every 14s)" : "Auto-cycle live pinned games: Off",
+  );
 }
 
 export async function ensureLeagueTeams(

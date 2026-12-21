@@ -14,6 +14,8 @@ export type LeagueId =
 export type PlacementMode = "live-card" | "icon-only" | "dock";
 export type FooterCorner = "beside-sync" | "far-right";
 export type GamePhase = "live" | "pre" | "post";
+export type DateSlate = "yesterday" | "today" | "tomorrow";
+export type LeagueFilter = LeagueId | "all" | "starred";
 
 export interface LeagueConfig {
   id: LeagueId;
@@ -32,12 +34,21 @@ export interface TeamOption {
 }
 
 export interface TeamSide {
+  id?: string;
   abbr: string;
   name: string;
   score: string;
   record: string;
   winner: boolean;
   logo?: string | null;
+  color?: string | null;
+  hasPossession?: boolean;
+}
+
+export interface GameSituation {
+  summary: string | null;
+  lastPlay: string | null;
+  isRedZone: boolean;
 }
 
 export interface GameSummary {
@@ -54,6 +65,7 @@ export interface GameSummary {
   broadcast: string | null;
   url: string | null;
   startTimeMs: number;
+  situation?: GameSituation | null;
 }
 
 export interface SportsPrefs {
@@ -65,6 +77,7 @@ export interface SportsPrefs {
   pinnedGameIds: string[];
   autoPinFavorites: boolean;
   notifyFavorites: boolean;
+  autoCycleLiveCard: boolean;
 }
 
 export const LEAGUES: readonly LeagueConfig[] = [
@@ -94,6 +107,7 @@ export const DEFAULT_PREFS: SportsPrefs = {
   pinnedGameIds: [],
   autoPinFavorites: true,
   notifyFavorites: false,
+  autoCycleLiveCard: false,
 };
 
 export const POPULAR_TEAMS: Partial<Record<LeagueId, Array<{ abbr: string; name: string }>>> = {
@@ -314,5 +328,6 @@ export function sanitizePrefs(raw: unknown): SportsPrefs {
     pinnedGameIds: parseUniqueKeys(obj.pinnedGameIds, parseGameId).slice(-24),
     autoPinFavorites: parseBoolOrDefault(obj.autoPinFavorites, DEFAULT_PREFS.autoPinFavorites),
     notifyFavorites: parseBoolOrDefault(obj.notifyFavorites, DEFAULT_PREFS.notifyFavorites),
+    autoCycleLiveCard: parseBoolOrDefault(obj.autoCycleLiveCard, DEFAULT_PREFS.autoCycleLiveCard),
   };
 }

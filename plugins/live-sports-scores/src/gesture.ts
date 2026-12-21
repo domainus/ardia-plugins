@@ -14,6 +14,8 @@ export interface SwipeState {
   accumDx: number;
   lastScrollAt: number;
   cooldownUntil: number;
+  momentumTail: boolean;
+  lastRawEventAt: number;
   dragStart: { x: number; y: number } | null;
   suppressClickUntil: number;
 }
@@ -27,7 +29,8 @@ export interface SwipeStepOutcome {
 const LINE_TO_PX = 28;
 const WHEEL_THRESHOLD_PX = 26;
 const WHEEL_RESET_MS = 180;
-const WHEEL_COOLDOWN_MS = 320;
+const WHEEL_COOLDOWN_MS = 520;
+const MOMENTUM_SILENCE_MS = 110;
 const DRAG_THRESHOLD_PX = 24;
 const CLICK_SUPPRESS_MS = 220;
 const MAX_PULL_PX = 26;
@@ -38,6 +41,8 @@ export function createSwipeState(): SwipeState {
     accumDx: 0,
     lastScrollAt: 0,
     cooldownUntil: 0,
+    momentumTail: false,
+    lastRawEventAt: 0,
     dragStart: null,
     suppressClickUntil: 0,
   };
@@ -80,6 +85,20 @@ function normalizeHorizontalWheel(event: ScrollEventPayload | undefined): number
   return sx;
 }
 
+function isInMomentumTail(state: SwipeState, nowMs: number): boolean {
+  if (nowMs < state.cooldownUntil) {
+    state.lastRawEventAt = nowMs;
+    return true;
+  }
+  if (!state.momentumTail) return false;
+  if (nowMs - state.lastRawEventAt < MOMENTUM_SILENCE_MS) {
+    state.lastRawEventAt = nowMs;
+    return true;
+  }
+  state.momentumTail = false;
+  return false;
+}
+
 export function consumeWheelGesture(
   state: SwipeState,
   event: ScrollEventPayload | undefined,
@@ -87,7 +106,7 @@ export function consumeWheelGesture(
   canPrev: boolean,
   canNext: boolean,
 ): SwipeStepOutcome {
-  if (nowMs < state.cooldownUntil) {
+  if (isInMomentumTail(state, nowMs)) {
     state.accumDx = 0;
     return { dir: 0, previewX: 0, bounced: false };
   }
@@ -97,6 +116,7 @@ export function consumeWheelGesture(
   if (nowMs - state.lastScrollAt > WHEEL_RESET_MS) state.accumDx = 0;
   state.accumDx += sx;
   state.lastScrollAt = nowMs;
+  state.lastRawEventAt = nowMs;
 
   const canMove = canSwipeDir(state.accumDx, canPrev, canNext);
   const previewX = rubberBandOffset(state.accumDx, canMove);
@@ -107,6 +127,7 @@ export function consumeWheelGesture(
   const dir: -1 | 1 = state.accumDx < 0 ? 1 : -1;
   state.accumDx = 0;
   state.cooldownUntil = nowMs + WHEEL_COOLDOWN_MS;
+  state.momentumTail = true;
   if (!canMove) return { dir: 0, previewX, bounced: true };
   return { dir, previewX, bounced: false };
 }
@@ -165,4 +186,14 @@ export function endDragSwipe(
 
 export function shouldSuppressClick(state: SwipeState, nowMs: number): boolean {
   return nowMs < state.suppressClickUntil;
+}
+
+export function extractHoverBool(event: unknown): boolean {
+  if (typeof event === "boolean") return event;
+  if (event && typeof event === "object") {
+    const obj = event as { hovered?: unknown; hover?: unknown };
+    if (typeof obj.hovered === "boolean") return obj.hovered;
+    if (typeof obj.hover === "boolean") return obj.hover;
+  }
+  return false;
 }

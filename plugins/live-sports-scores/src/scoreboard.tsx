@@ -1,12 +1,20 @@
-import { Icon } from "ardia/widgets";
+import { Animated, Icon } from "ardia/widgets";
 import { buildFavoriteSet, isFavoriteGame } from "./espn";
 import { LEAGUE_BY_ID, teamKey } from "./leagues";
-import type { GamePhase, GameSummary, LeagueId } from "./leagues";
+import type {
+  DateSlate,
+  GamePhase,
+  GameSituation,
+  GameSummary,
+  LeagueFilter,
+  LeagueId,
+} from "./leagues";
 import type { StoreSnapshot } from "./store";
 
 export interface ScoreboardBodyProps {
   snap: StoreSnapshot;
-  onSelectLeague: (league: LeagueId | "all") => void;
+  onSelectLeague: (league: LeagueFilter) => void;
+  onSelectSlate: (slate: DateSlate) => void;
   onTogglePin: (gameId: string) => void;
   onToggleFavoriteTeam: (key: string) => void;
   onOpenGame: (url: string | null) => void;
@@ -15,20 +23,67 @@ export interface ScoreboardBodyProps {
   onClose: () => void;
 }
 
+const SLATE_OPTIONS: ReadonlyArray<{ id: DateSlate; label: string }> = [
+  { id: "yesterday", label: "Yesterday" },
+  { id: "today", label: "Today" },
+  { id: "tomorrow", label: "Tomorrow" },
+];
+
+function DateSlateBar(props: {
+  selected: DateSlate;
+  onSelect: (slate: DateSlate) => void;
+}) {
+  return (
+    <div class="flex flex-row items-center gap-1 px-3.5 pt-2 pb-1">
+      {SLATE_OPTIONS.map((opt) => {
+        const active = props.selected === opt.id;
+        return (
+          <div
+            key={opt.id}
+            class={
+              active
+                ? "flex-1 flex flex-row items-center justify-center py-1 rounded-[6px] bg-surface-hover border border-border text-[10px] font-semibold text-foreground whitespace-nowrap cursor-pointer"
+                : "flex-1 flex flex-row items-center justify-center py-1 rounded-[6px] text-[10px] font-medium text-muted hover:bg-surface-hover whitespace-nowrap cursor-pointer"
+            }
+            onClick={() => props.onSelect(opt.id)}
+          >
+            {opt.label}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function LeagueFilterBar(props: {
   leagues: readonly LeagueId[];
-  selected: LeagueId | "all";
+  selected: LeagueFilter;
+  hasFavorites: boolean;
+  starredHasLive: boolean;
   liveLeagues: ReadonlySet<LeagueId>;
-  onSelect: (league: LeagueId | "all") => void;
+  onSelect: (league: LeagueFilter) => void;
 }) {
-  const items: Array<{ id: LeagueId | "all"; label: string; hasLive: boolean }> = [
-    { id: "all", label: "All", hasLive: props.liveLeagues.size > 0 },
-    ...props.leagues.map((id) => ({
+  const items: Array<{
+    id: LeagueFilter;
+    label: string;
+    hasLive: boolean;
+    star?: boolean;
+  }> = [{ id: "all", label: "All", hasLive: props.liveLeagues.size > 0 }];
+  if (props.hasFavorites) {
+    items.push({
+      id: "starred",
+      label: "Starred",
+      hasLive: props.starredHasLive,
+      star: true,
+    });
+  }
+  for (const id of props.leagues) {
+    items.push({
       id,
       label: LEAGUE_BY_ID[id].label,
       hasLive: props.liveLeagues.has(id),
-    })),
-  ];
+    });
+  }
 
   return (
     <div class="flex flex-row items-center gap-1.5 px-3.5 py-2 overflow-x-scroll">
@@ -45,6 +100,9 @@ function LeagueFilterBar(props: {
             onClick={() => props.onSelect(item.id)}
           >
             {item.hasLive ? <div class="size-[5px] rounded-full bg-danger shrink-0" /> : null}
+            {item.star ? (
+              <Icon name="star.fill" size={9} color={active ? "warning" : "muted"} />
+            ) : null}
             <div class="whitespace-nowrap shrink-0">{item.label}</div>
           </div>
         );
@@ -53,11 +111,42 @@ function LeagueFilterBar(props: {
   );
 }
 
+function TeamColorBar(props: { color: string | null; strong: boolean }) {
+  if (!props.color) return <div class="w-[2px] h-[14px] shrink-0" />;
+  return (
+    <Animated
+      width={2}
+      height={14}
+      radius={1}
+      fill={props.color}
+      opacity={props.strong ? 0.95 : 0.45}
+      class="shrink-0"
+    />
+  );
+}
+
+function TeamLogoAvatar(props: { logoData: string | null }) {
+  if (!props.logoData) {
+    return <div class="size-4 rounded-full bg-surface-hover border border-border shrink-0" />;
+  }
+  return <img src={props.logoData} class="size-4 shrink-0" />;
+}
+
+function resolveDockScoreClass(flashing: boolean, highlight: boolean): string {
+  if (flashing) return "text-xs font-bold text-success whitespace-nowrap shrink-0";
+  if (highlight) return "text-xs font-bold text-foreground whitespace-nowrap shrink-0";
+  return "text-xs font-medium text-muted whitespace-nowrap shrink-0";
+}
+
 function TeamScoreLine(props: {
   abbr: string;
   name: string;
   logoData: string | null;
+  color: string | null;
+  hasPossession: boolean;
+  isRedZone: boolean;
   score: string;
+  scoreFlashing: boolean;
   record: string;
   showScore: boolean;
   highlight: boolean;
@@ -66,16 +155,20 @@ function TeamScoreLine(props: {
   onToggleStar: () => void;
   onOpenGame: () => void;
 }) {
-  const scoreClass = props.highlight
-    ? "text-xs font-bold text-foreground whitespace-nowrap shrink-0"
-    : "text-xs font-medium text-muted whitespace-nowrap shrink-0";
   const nameClass = props.highlight
     ? "text-xs font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
     : "text-xs font-medium text-foreground opacity-90 text-ellipsis whitespace-nowrap overflow-hidden min-w-0";
+  const possClass = props.isRedZone
+    ? "size-[5px] rounded-full bg-danger shrink-0"
+    : "size-[5px] rounded-full bg-warning shrink-0";
+  const rowClass = props.clickable
+    ? "flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+    : "flex flex-row items-center gap-1.5 min-w-0 flex-1";
 
   return (
     <div class="flex flex-row items-center justify-between gap-2">
       <div class="flex flex-row items-center gap-1.5 min-w-0 flex-1">
+        <TeamColorBar color={props.color} strong={props.highlight || props.starred} />
         <div
           class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-surface-hover cursor-pointer shrink-0 opacity-80 hover:opacity-100"
           onClick={props.onToggleStar}
@@ -86,31 +179,51 @@ function TeamScoreLine(props: {
             color={props.starred ? "warning" : "muted"}
           />
         </div>
-        <div
-          class={
-            props.clickable
-              ? "flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
-              : "flex flex-row items-center gap-1.5 min-w-0 flex-1"
-          }
-          onClick={props.clickable ? props.onOpenGame : undefined}
-        >
-          {props.logoData ? (
-            <img src={props.logoData} class="size-4 shrink-0" />
-          ) : (
-            <div class="size-4 rounded-full bg-surface-hover border border-border shrink-0" />
-          )}
+        <div class={rowClass} onClick={props.clickable ? props.onOpenGame : undefined}>
+          <TeamLogoAvatar logoData={props.logoData} />
           <div class="w-[40px] text-[11px] font-semibold text-muted whitespace-nowrap shrink-0">
             {props.abbr}
           </div>
           <div class={nameClass}>{props.name}</div>
+          {props.hasPossession ? <div class={possClass} /> : null}
           {props.record ? (
-            <div class="text-[10px] text-muted whitespace-nowrap shrink-0">
-              {props.record}
-            </div>
+            <div class="text-[10px] text-muted whitespace-nowrap shrink-0">{props.record}</div>
           ) : null}
         </div>
       </div>
-      {props.showScore ? <div class={scoreClass}>{props.score}</div> : null}
+      {props.showScore ? (
+        <div class={resolveDockScoreClass(props.scoreFlashing, props.highlight)}>
+          {props.score}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function LiveSituationStrip(props: { situation: GameSituation | null | undefined }) {
+  const sit = props.situation;
+  if (!sit || (!sit.summary && !sit.lastPlay && !sit.isRedZone)) return null;
+  return (
+    <div class="flex flex-col gap-0.5 pt-1.5 border-t border-border">
+      {sit.summary || sit.isRedZone ? (
+        <div class="flex flex-row items-center gap-1.5 min-w-0">
+          {sit.isRedZone ? (
+            <div class="px-1.5 py-0.5 rounded-[4px] bg-surface-hover border border-danger text-[9px] font-semibold text-danger whitespace-nowrap shrink-0">
+              RED ZONE
+            </div>
+          ) : null}
+          {sit.summary ? (
+            <div class="text-[10px] font-medium text-foreground opacity-90 text-ellipsis whitespace-nowrap overflow-hidden min-w-0">
+              {sit.summary}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {sit.lastPlay ? (
+        <div class="text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden">
+          {sit.lastPlay}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -184,34 +297,45 @@ function isTeamHighlighted(
   return myScore > otherScore;
 }
 
+function EventCardBody(props: {
+  game: GameSummary;
+  clickable: boolean;
+  onOpenGame: () => void;
+}) {
+  return (
+    <div
+      class={props.clickable ? "flex flex-col gap-0.5 cursor-pointer" : "flex flex-col gap-0.5"}
+      onClick={props.clickable ? props.onOpenGame : undefined}
+    >
+      <div class="text-xs font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
+        {props.game.shortName}
+      </div>
+      {props.game.eventLines.map((line, idx) => (
+        <div
+          key={idx}
+          class="text-[11px] text-muted text-ellipsis whitespace-nowrap overflow-hidden"
+        >
+          {line}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function GameCardBody(props: {
   game: GameSummary;
   logoCache: Record<string, string>;
+  scoreFlashes: Record<string, number>;
   favoriteSet: ReadonlySet<string>;
   onToggleFavoriteTeam: (key: string) => void;
   onOpenGame: () => void;
 }) {
-  const { game, logoCache } = props;
+  const { game, logoCache, scoreFlashes } = props;
   const clickable = Boolean(game.url);
 
   if (game.kind !== "team" || !game.away || !game.home) {
     return (
-      <div
-        class={clickable ? "flex flex-col gap-0.5 cursor-pointer" : "flex flex-col gap-0.5"}
-        onClick={clickable ? props.onOpenGame : undefined}
-      >
-        <div class="text-xs font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
-          {game.shortName}
-        </div>
-        {game.eventLines.map((line, idx) => (
-          <div
-            key={idx}
-            class="text-[11px] text-muted text-ellipsis whitespace-nowrap overflow-hidden"
-          >
-            {line}
-          </div>
-        ))}
-      </div>
+      <EventCardBody game={game} clickable={clickable} onOpenGame={props.onOpenGame} />
     );
   }
 
@@ -220,16 +344,19 @@ function GameCardBody(props: {
   const homeNum = Number(game.home.score);
   const awayKey = teamKey(game.league, game.away.abbr);
   const homeKey = teamKey(game.league, game.home.abbr);
-  const awayLogo = game.away.logo ? (logoCache[game.away.logo] ?? null) : null;
-  const homeLogo = game.home.logo ? (logoCache[game.home.logo] ?? null) : null;
+  const isRedZone = game.situation?.isRedZone === true;
 
   return (
     <div class="flex flex-col gap-1">
       <TeamScoreLine
         abbr={game.away.abbr}
         name={game.away.name}
-        logoData={awayLogo}
+        logoData={game.away.logo ? (logoCache[game.away.logo] ?? null) : null}
+        color={game.away.color ?? null}
+        hasPossession={game.away.hasPossession === true}
+        isRedZone={isRedZone}
         score={game.away.score}
+        scoreFlashing={Boolean(scoreFlashes[`${game.id}:away`])}
         record={game.away.record}
         showScore={showScore}
         highlight={isTeamHighlighted(game.phase, awayNum, homeNum, game.away.winner)}
@@ -241,8 +368,12 @@ function GameCardBody(props: {
       <TeamScoreLine
         abbr={game.home.abbr}
         name={game.home.name}
-        logoData={homeLogo}
+        logoData={game.home.logo ? (logoCache[game.home.logo] ?? null) : null}
+        color={game.home.color ?? null}
+        hasPossession={game.home.hasPossession === true}
+        isRedZone={isRedZone}
         score={game.home.score}
+        scoreFlashing={Boolean(scoreFlashes[`${game.id}:home`])}
         record={game.home.record}
         showScore={showScore}
         highlight={isTeamHighlighted(game.phase, homeNum, awayNum, game.home.winner)}
@@ -258,6 +389,7 @@ function GameCardBody(props: {
 function GameCard(props: {
   game: GameSummary;
   logoCache: Record<string, string>;
+  scoreFlashes: Record<string, number>;
   showPin: boolean;
   pinned: boolean;
   favorite: boolean;
@@ -266,7 +398,12 @@ function GameCard(props: {
   onToggleFavoriteTeam: (key: string) => void;
   onOpenGame: () => void;
 }) {
-  const cardBorder = props.favorite ? "border-accent" : "border-border";
+  const isRedZone = props.game.phase === "live" && props.game.situation?.isRedZone === true;
+  const cardBorder = isRedZone
+    ? "border-danger"
+    : props.favorite
+      ? "border-accent"
+      : "border-border";
   return (
     <div
       class={`flex flex-col gap-2 px-3 py-2.5 rounded-[10px] bg-surface border ${cardBorder} hover:bg-surface-hover`}
@@ -282,10 +419,14 @@ function GameCard(props: {
       <GameCardBody
         game={props.game}
         logoCache={props.logoCache}
+        scoreFlashes={props.scoreFlashes}
         favoriteSet={props.favoriteSet}
         onToggleFavoriteTeam={props.onToggleFavoriteTeam}
         onOpenGame={props.onOpenGame}
       />
+      {props.game.phase === "live" ? (
+        <LiveSituationStrip situation={props.game.situation} />
+      ) : null}
     </div>
   );
 }
@@ -295,6 +436,7 @@ function PhaseGroup(props: {
   phase: GamePhase;
   games: readonly GameSummary[];
   logoCache: Record<string, string>;
+  scoreFlashes: Record<string, number>;
   showPin: boolean;
   pinnedSet: ReadonlySet<string>;
   favoriteSet: ReadonlySet<string>;
@@ -324,6 +466,7 @@ function PhaseGroup(props: {
           key={game.id}
           game={game}
           logoCache={props.logoCache}
+          scoreFlashes={props.scoreFlashes}
           showPin={props.showPin}
           pinned={props.pinnedSet.has(game.id)}
           favorite={isFavoriteGame(game, props.favoriteSet)}
@@ -341,6 +484,7 @@ function EmptyOrErrorBanner(props: {
   error: string | null;
   loading: boolean;
   hasGames: boolean;
+  emptyLabel: string;
   onRefresh: () => void;
 }) {
   if (props.hasGames) {
@@ -372,31 +516,50 @@ function EmptyOrErrorBanner(props: {
   }
   return (
     <div class="px-3 py-6 text-center text-xs text-muted">
-      {props.loading ? "Loading live scores…" : "No games scheduled right now."}
+      {props.loading ? "Loading live scores…" : props.emptyLabel}
     </div>
   );
 }
 
+function filterGamesForView(
+  games: readonly GameSummary[],
+  selectedLeague: LeagueFilter,
+  favoriteSet: ReadonlySet<string>,
+): GameSummary[] {
+  if (selectedLeague === "all") return [...games];
+  if (selectedLeague === "starred") {
+    return games.filter((g) => isFavoriteGame(g, favoriteSet));
+  }
+  return games.filter((g) => g.league === selectedLeague);
+}
+
 export function ScoreboardPanel(props: ScoreboardBodyProps) {
   const { snap } = props;
-  const filtered =
-    snap.selectedLeague === "all"
-      ? snap.games
-      : snap.games.filter((g) => g.league === snap.selectedLeague);
+  const isToday = snap.selectedSlate === "today";
+  const activeList = isToday ? snap.games : snap.slateGames;
+  const activeLoading = isToday ? snap.loading : snap.slateLoading;
+  const favoriteSet = buildFavoriteSet(snap.prefs.favoriteTeams);
+  const filtered = filterGamesForView(activeList, snap.selectedLeague, favoriteSet);
 
   const liveGames = filtered.filter((g) => g.phase === "live");
   const preGames = filtered.filter((g) => g.phase === "pre");
   const postGames = filtered.filter((g) => g.phase === "post");
   const liveLeagues = new Set(
-    snap.games.filter((g) => g.phase === "live").map((g) => g.league),
+    activeList.filter((g) => g.phase === "live").map((g) => g.league),
   );
-  const showPin = snap.prefs.placement !== "icon-only";
+  const starredHasLive = activeList.some(
+    (g) => g.phase === "live" && isFavoriteGame(g, favoriteSet),
+  );
+  const showPin = isToday && snap.prefs.placement !== "icon-only";
   const pinnedSet = new Set([
     ...snap.prefs.pinnedGameIds,
     ...snap.liveCardGames.map((g) => g.id),
   ]);
-  const favoriteSet = buildFavoriteSet(snap.prefs.favoriteTeams);
   const totalLive = snap.games.filter((g) => g.phase === "live").length;
+  const emptyLabel =
+    snap.selectedLeague === "starred"
+      ? "No games for your starred teams on this slate."
+      : "No games scheduled for this day.";
 
   return (
     <div class="flex flex-col size-full bg-surface overflow-hidden">
@@ -440,9 +603,13 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
 
       <div class="h-[1px] w-full bg-border" />
 
+      <DateSlateBar selected={snap.selectedSlate} onSelect={props.onSelectSlate} />
+
       <LeagueFilterBar
         leagues={snap.prefs.leagues}
         selected={snap.selectedLeague}
+        hasFavorites={favoriteSet.size > 0}
+        starredHasLive={starredHasLive}
         liveLeagues={liveLeagues}
         onSelect={props.onSelectLeague}
       />
@@ -451,9 +618,10 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
 
       <div class="flex flex-col gap-3 px-3.5 py-3 flex-1 overflow-y-scroll">
         <EmptyOrErrorBanner
-          error={snap.error}
-          loading={snap.loading}
+          error={isToday ? snap.error : null}
+          loading={activeLoading}
           hasGames={filtered.length > 0}
+          emptyLabel={emptyLabel}
           onRefresh={props.onRefresh}
         />
 
@@ -464,6 +632,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               phase="live"
               games={liveGames}
               logoCache={snap.logoCache}
+              scoreFlashes={snap.scoreFlashes}
               showPin={showPin}
               pinnedSet={pinnedSet}
               favoriteSet={favoriteSet}
@@ -476,6 +645,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               phase="pre"
               games={preGames}
               logoCache={snap.logoCache}
+              scoreFlashes={snap.scoreFlashes}
               showPin={showPin}
               pinnedSet={pinnedSet}
               favoriteSet={favoriteSet}
@@ -488,6 +658,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               phase="post"
               games={postGames}
               logoCache={snap.logoCache}
+              scoreFlashes={snap.scoreFlashes}
               showPin={showPin}
               pinnedSet={pinnedSet}
               favoriteSet={favoriteSet}
@@ -503,7 +674,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
 
       <div class="flex flex-row items-center justify-between gap-2 px-4 py-2">
         <div class="text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0">
-          {snap.loading ? "Refreshing…" : snap.updatedAt}
+          {activeLoading ? "Refreshing…" : snap.updatedAt}
         </div>
         <div class="text-[10px] text-muted whitespace-nowrap shrink-0">
           {showPin ? "Star to auto-pin · Pin for footer" : "Click game for Gamecast"}

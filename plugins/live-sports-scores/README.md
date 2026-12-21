@@ -19,7 +19,8 @@ Re-open onboarding anytime via the **gear icon** in the scoreboard header or **C
 ## Everyday Controls
 
 - **Shortcut:** `Mod+Alt+S` (`Cmd+Opt+S` on macOS, `Ctrl+Alt+S` on Linux) toggles the scoreboard.
-- **Pin any game:** Click the pin icon on any matchup to keep it in your Facet-style sidebar Live Activity card (swipe left/right across the card or click `<` / `>` to move between pinned games).
+- **Pin any game:** Click the pin icon on any matchup to keep it in your Facet-style sidebar Live Activity card (swipe left/right across the card with native 120Hz GPUI spring physics or click `<` / `>` beside the morphing pill dots; hover to reveal Gamecast `↗` and unpin `×`).
+- **Live context & polish:** Breathing GPU live pulse dot, possession & Red Zone cues, live score-tick flashes, official team-color hairline accents, Yesterday / Today / Tomorrow date slates, `★ Starred` filter pill, optional 14s auto-cycle, and instant wake-from-sleep refresh.
 - **Open Gamecast:** Click any matchup or the external-link icon to open its ESPN Gamecast / box score in a new tab.
 - **Adaptive polling:** Refreshes every **25s** while a live game is visible/pinned, **60s** when the scoreboard is open without live games, **5 min** when games are upcoming in the background, and **15 min** when idle.
 

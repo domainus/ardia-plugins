@@ -9,6 +9,7 @@ import {
   openGameInTab,
   openOnboarding,
   refreshScores,
+  selectDateSlate,
   selectLeagueFilter,
   subscribeView,
   toggleFavoriteTeam,
@@ -42,10 +43,14 @@ export default function LiveSportsDock(_props: unknown, cx: ViewContext) {
     <ScoreboardPanel
       snap={snap}
       onSelectLeague={selectLeagueFilter}
+      onSelectSlate={(slate) => void selectDateSlate(slate)}
       onTogglePin={(id) => void togglePinGame(id)}
       onToggleFavoriteTeam={(key) => void toggleFavoriteTeam(key)}
       onOpenGame={(url) => void openGameInTab(url)}
-      onRefresh={() => void refreshScores()}
+      onRefresh={() => {
+        if (snap.selectedSlate === "today") void refreshScores();
+        else void selectDateSlate(snap.selectedSlate);
+      }}
       onOpenSetup={openOnboarding}
       onClose={closeOverlays}
     />

@@ -5,6 +5,7 @@ import {
   consumeWheelGesture,
   createSwipeState,
   endDragSwipe,
+  extractHoverBool,
   moveDragSwipe,
   shouldSuppressClick,
   stepClampedIndex,
@@ -13,6 +14,7 @@ import type { MouseEventPayload, ScrollEventPayload } from "./gesture";
 import {
   getSnapshot,
   openGameInTab,
+  setCardHovered,
   stepCardIndex,
   subscribeView,
   togglePinGame,
@@ -45,21 +47,65 @@ interface TimerBag {
   snap: ReturnType<typeof setTimeout> | null;
 }
 
-const SLIDE_ENTER_PX = 68;
-const SLIDE_EXIT_PX = 72;
-const FRAME_DELAY_MS = 18;
+const SLIDE_ENTER_PX = 64;
+const SLIDE_EXIT_PX = 68;
+const FRAME_DELAY_MS = 22;
 const SETTLE_FALLBACK_MS = 380;
-const SNAPBACK_DELAY_MS = 135;
+const SNAPBACK_DELAY_MS = 140;
+// Critically damped spring (zeta ~ 1.01) for silky zero-overshoot settle
+const SPRING_STIFFNESS = 300;
+const SPRING_DAMPING = 35;
 
 function clearTimer(id: ReturnType<typeof setTimeout> | null): null {
   if (id !== null) clearTimeout(id);
   return null;
 }
 
+function BreathingLiveDot(props: { isLive: boolean; pulseDim: boolean; onFlip: () => void }) {
+  if (!props.isLive) {
+    return <div class="size-[5px] rounded-full bg-muted shrink-0" />;
+  }
+  return (
+    <Animated
+      key="live-dot"
+      width={5}
+      height={5}
+      radius={3}
+      opacity={props.pulseDim ? 0.35 : 1}
+      easing="ease-in-out"
+      durationMs={1100}
+      onSettle={props.onFlip}
+      class="bg-danger shrink-0"
+    />
+  );
+}
+
+function resolvePillScoreClass(flashing: boolean, bold: boolean): string {
+  if (flashing) return "text-[12px] leading-[14px] font-bold text-success whitespace-nowrap shrink-0";
+  if (bold) return "text-[12px] leading-[14px] font-bold text-foreground whitespace-nowrap shrink-0";
+  return "text-[12px] leading-[14px] font-medium text-muted whitespace-nowrap shrink-0";
+}
+
+function PossessionDot(props: { active: boolean; isRedZone: boolean }) {
+  if (!props.active) return null;
+  return (
+    <div
+      class={
+        props.isRedZone
+          ? "size-[4px] rounded-full bg-danger shrink-0"
+          : "size-[4px] rounded-full bg-warning shrink-0"
+      }
+    />
+  );
+}
+
 function SideScorePill(props: {
   abbr: string;
   logoData: string | null;
+  hasPossession: boolean;
+  isRedZone: boolean;
   score: string;
+  flashing: boolean;
   showScore: boolean;
   bold: boolean;
   reverse?: boolean;
@@ -67,21 +113,28 @@ function SideScorePill(props: {
   const abbrClass = props.bold
     ? "text-[11px] leading-[14px] font-bold text-foreground text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
     : "text-[11px] leading-[14px] font-medium text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0";
-  const scoreClass = props.bold
-    ? "text-[12px] leading-[14px] font-bold text-foreground whitespace-nowrap shrink-0"
-    : "text-[12px] leading-[14px] font-medium text-muted whitespace-nowrap shrink-0";
+  const scoreEl = props.showScore ? (
+    <div class={resolvePillScoreClass(props.flashing, props.bold)}>{props.score}</div>
+  ) : null;
+  const logoEl = props.logoData ? <img src={props.logoData} class="size-[14px] shrink-0" /> : null;
+  const possEl = <PossessionDot active={props.hasPossession} isRedZone={props.isRedZone} />;
 
+  if (props.reverse) {
+    return (
+      <div class="flex flex-row items-center gap-1.5 min-w-0">
+        {scoreEl}
+        {possEl}
+        <div class={abbrClass}>{props.abbr}</div>
+        {logoEl}
+      </div>
+    );
+  }
   return (
     <div class="flex flex-row items-center gap-1.5 min-w-0">
-      {props.reverse && props.showScore ? <div class={scoreClass}>{props.score}</div> : null}
-      {!props.reverse && props.logoData ? (
-        <img src={props.logoData} class="size-[14px] shrink-0" />
-      ) : null}
+      {logoEl}
       <div class={abbrClass}>{props.abbr}</div>
-      {props.reverse && props.logoData ? (
-        <img src={props.logoData} class="size-[14px] shrink-0" />
-      ) : null}
-      {!props.reverse && props.showScore ? <div class={scoreClass}>{props.score}</div> : null}
+      {possEl}
+      {scoreEl}
     </div>
   );
 }
@@ -100,8 +153,9 @@ function isLeadingSide(
 function CompactMatchup(props: {
   game: GameSummary;
   logoCache: Record<string, string>;
+  scoreFlashes: Record<string, number>;
 }) {
-  const { game, logoCache } = props;
+  const { game, logoCache, scoreFlashes } = props;
   if (game.kind !== "team" || !game.away || !game.home) {
     return (
       <div class="w-full text-[11px] leading-[14px] font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
@@ -116,13 +170,17 @@ function CompactMatchup(props: {
   const homeBold = isLeadingSide(game.phase, homeNum, awayNum, game.home.winner);
   const awayLogo = game.away.logo ? (logoCache[game.away.logo] ?? null) : null;
   const homeLogo = game.home.logo ? (logoCache[game.home.logo] ?? null) : null;
+  const isRedZone = game.phase === "live" && game.situation?.isRedZone === true;
 
   return (
     <div class="w-full flex flex-row items-center justify-between gap-2">
       <SideScorePill
         abbr={game.away.abbr}
         logoData={awayLogo}
+        hasPossession={game.away.hasPossession === true}
+        isRedZone={isRedZone}
         score={game.away.score}
+        flashing={Boolean(scoreFlashes[`${game.id}:away`])}
         showScore={showScore}
         bold={awayBold}
       />
@@ -132,11 +190,45 @@ function CompactMatchup(props: {
       <SideScorePill
         abbr={game.home.abbr}
         logoData={homeLogo}
+        hasPossession={game.home.hasPossession === true}
+        isRedZone={isRedZone}
         score={game.home.score}
+        flashing={Boolean(scoreFlashes[`${game.id}:home`])}
         showScore={showScore}
         bold={homeBold}
         reverse
       />
+    </div>
+  );
+}
+
+function PagerIndicators(props: { activeIdx: number; total: number }) {
+  if (props.total > 4) {
+    return (
+      <div class="text-[10px] leading-[12px] text-muted whitespace-nowrap shrink-0">
+        {`${props.activeIdx + 1}/${props.total}`}
+      </div>
+    );
+  }
+  const indices = Array.from({ length: props.total }, (_, idx) => idx);
+  return (
+    <div class="flex flex-row items-center gap-[3px] px-0.5 shrink-0">
+      {indices.map((idx) => {
+        const active = idx === props.activeIdx;
+        return (
+          <Animated
+            key={`dot-${idx}`}
+            width={active ? 10 : 4}
+            height={4}
+            radius={2}
+            opacity={active ? 0.95 : 0.35}
+            easing="spring"
+            stiffness={320}
+            damping={34}
+            class={active ? "bg-foreground shrink-0" : "bg-muted shrink-0"}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -163,11 +255,35 @@ function CardPager(props: {
       <div class={prevClass} onClick={canPrev && onStep ? () => onStep(-1) : undefined}>
         <Icon name="chevron.left" size={9} color="muted" />
       </div>
-      <div class="text-[10px] leading-[12px] text-muted whitespace-nowrap shrink-0">
-        {`${activeIdx + 1}/${total}`}
-      </div>
+      <PagerIndicators activeIdx={activeIdx} total={total} />
       <div class={nextClass} onClick={canNext && onStep ? () => onStep(1) : undefined}>
         <Icon name="chevron.right" size={9} color="muted" />
+      </div>
+    </div>
+  );
+}
+
+function HoverUtilityButtons(props: {
+  game: GameSummary;
+  visible: boolean;
+  interactive: boolean;
+}) {
+  if (!props.visible) return null;
+  return (
+    <div class="flex flex-row items-center gap-1 shrink-0">
+      {props.game.url ? (
+        <div
+          class="flex flex-row items-center justify-center size-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
+          onClick={props.interactive ? () => void openGameInTab(props.game.url) : undefined}
+        >
+          <Icon name="arrow.up.forward.square" size={10} color="muted" />
+        </div>
+      ) : null}
+      <div
+        class="flex flex-row items-center justify-end w-[12px] h-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
+        onClick={props.interactive ? () => void togglePinGame(props.game.id) : undefined}
+      >
+        <Icon name="xmark" size={10} color="muted" />
       </div>
     </div>
   );
@@ -178,12 +294,18 @@ function CardSlideContent(props: {
   activeIdx: number;
   total: number;
   logoCache: Record<string, string>;
+  scoreFlashes: Record<string, number>;
+  hovered: boolean;
+  pulseDim: boolean;
   interactive: boolean;
+  onFlipPulse: () => void;
   onOpenScoreboard?: () => void;
   onStep?: (dir: -1 | 1) => void;
 }) {
-  const { game, activeIdx, total, logoCache, interactive, onOpenScoreboard, onStep } = props;
+  const { game, activeIdx, total, logoCache, scoreFlashes, hovered, interactive } = props;
   const isLive = game.phase === "live";
+  const statusLabel =
+    isLive && game.situation?.isRedZone ? `RZ · ${game.statusText}` : game.statusText;
 
   return (
     <div class="w-full h-full flex flex-col justify-center gap-[2px] px-2.5">
@@ -194,14 +316,12 @@ function CardSlideContent(props: {
               ? "flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
               : "flex flex-row items-center gap-1.5 min-w-0 flex-1"
           }
-          onClick={interactive ? onOpenScoreboard : undefined}
+          onClick={interactive ? props.onOpenScoreboard : undefined}
         >
-          <div
-            class={
-              isLive
-                ? "size-[5px] rounded-full bg-danger shrink-0"
-                : "size-[5px] rounded-full bg-muted shrink-0"
-            }
+          <BreathingLiveDot
+            isLive={isLive}
+            pulseDim={props.pulseDim}
+            onFlip={props.onFlipPulse}
           />
           <div class="text-[10px] leading-[12px] font-semibold text-muted whitespace-nowrap shrink-0">
             {game.leagueLabel}
@@ -213,7 +333,7 @@ function CardSlideContent(props: {
                 : "text-[10px] leading-[12px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
             }
           >
-            {game.statusText}
+            {statusLabel}
           </div>
         </div>
 
@@ -222,22 +342,13 @@ function CardSlideContent(props: {
             activeIdx={activeIdx}
             total={total}
             interactive={interactive}
-            onStep={onStep}
+            onStep={props.onStep}
           />
-          {game.url ? (
-            <div
-              class="flex flex-row items-center justify-center size-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
-              onClick={interactive ? () => void openGameInTab(game.url) : undefined}
-            >
-              <Icon name="arrow.up.forward.square" size={10} color="muted" />
-            </div>
-          ) : null}
-          <div
-            class="flex flex-row items-center justify-end w-[12px] h-[14px] rounded-[4px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
-            onClick={interactive ? () => void togglePinGame(game.id) : undefined}
-          >
-            <Icon name="xmark" size={10} color="muted" />
-          </div>
+          <HoverUtilityButtons
+            game={game}
+            visible={hovered}
+            interactive={interactive}
+          />
         </div>
       </div>
 
@@ -247,9 +358,13 @@ function CardSlideContent(props: {
             ? "w-full h-[15px] shrink-0 overflow-hidden flex flex-row items-center cursor-pointer"
             : "w-full h-[15px] shrink-0 overflow-hidden flex flex-row items-center"
         }
-        onClick={interactive ? onOpenScoreboard : undefined}
+        onClick={interactive ? props.onOpenScoreboard : undefined}
       >
-        <CompactMatchup game={game} logoCache={logoCache} />
+        <CompactMatchup
+          game={game}
+          logoCache={logoCache}
+          scoreFlashes={scoreFlashes}
+        />
       </div>
     </div>
   );
@@ -265,37 +380,38 @@ function computeActiveMotion(
       x: start ? trans.direction * SLIDE_ENTER_PX : 0,
       opacity: start ? 0 : 1,
       easing: "spring",
-      stiffness: 320,
-      damping: 26,
-      durationMs: 260,
+      stiffness: SPRING_STIFFNESS,
+      damping: SPRING_DAMPING,
+      durationMs: 240,
     };
   }
   if (dragX !== 0) {
-    const pullFade = Math.max(0.84, 1 - Math.abs(dragX) * 0.005);
+    const pullFade = Math.max(0.86, 1 - Math.abs(dragX) * 0.004);
     return {
       x: dragX,
       opacity: pullFade,
       easing: "ease-out",
-      stiffness: 420,
-      damping: 24,
-      durationMs: 45,
+      stiffness: SPRING_STIFFNESS,
+      damping: SPRING_DAMPING,
+      durationMs: 40,
     };
   }
   return {
     x: 0,
     opacity: 1,
     easing: "spring",
-    stiffness: 420,
-    damping: 24,
-    durationMs: 220,
+    stiffness: SPRING_STIFFNESS,
+    damping: SPRING_DAMPING,
+    durationMs: 240,
   };
 }
 
 function OutgoingSlide(props: {
   trans: CardTransition | null;
   logoCache: Record<string, string>;
+  scoreFlashes: Record<string, number>;
 }) {
-  const { trans, logoCache } = props;
+  const { trans, logoCache, scoreFlashes } = props;
   if (!trans) return null;
   const x = trans.phase === "start" ? trans.fromX : -trans.direction * SLIDE_EXIT_PX;
   const opacity = trans.phase === "start" ? 1 : 0;
@@ -307,26 +423,58 @@ function OutgoingSlide(props: {
       y={0}
       opacity={opacity}
       easing="ease-out"
-      durationMs={190}
+      durationMs={185}
     >
       <CardSlideContent
         game={trans.prevGame}
         activeIdx={trans.prevIdx}
         total={trans.prevTotal}
         logoCache={logoCache}
+        scoreFlashes={scoreFlashes}
+        hovered={false}
+        pulseDim={false}
         interactive={false}
+        onFlipPulse={() => {}}
       />
     </Animated>
   );
 }
 
+function resolveActiveCardContext(
+  games: readonly GameSummary[],
+  activeCardGameId: string | null,
+): { activeIdx: number; current: GameSummary; multiGame: boolean; canPrev: boolean; canNext: boolean; borderClass: string } {
+  const foundIdx = games.findIndex((g) => g.id === activeCardGameId);
+  const activeIdx = foundIdx === -1 ? 0 : foundIdx;
+  const current = games[activeIdx];
+  const isRedZone = current.phase === "live" && current.situation?.isRedZone === true;
+  return {
+    activeIdx,
+    current,
+    multiGame: games.length > 1,
+    canPrev: activeIdx > 0,
+    canNext: activeIdx < games.length - 1,
+    borderClass: isRedZone ? "border-danger" : "border-border",
+  };
+}
+
+function clearAllTimers(bag: TimerBag): void {
+  bag.frame = clearTimer(bag.frame);
+  bag.settle = clearTimer(bag.settle);
+  bag.snap = clearTimer(bag.snap);
+}
+
 export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   const [snap, setSnap] = cx.useState(() => getSnapshot());
   const [dragX, setDragX] = cx.useState(0);
+  const [hovered, setHovered] = cx.useState(false);
+  const [pulseDim, setPulseDim] = cx.useState(false);
   const [trans, setTrans] = cx.useState<CardTransition | null>(null);
   const subRef = cx.useRef(false);
   const swipeRef = cx.useRef(createSwipeState());
   const seqRef = cx.useRef(0);
+  const lastPulseRef = cx.useRef(0);
+  const prevShownRef = cx.useRef<{ game: GameSummary; idx: number; total: number } | null>(null);
   const timersRef = cx.useRef<TimerBag>({ frame: null, settle: null, snap: null });
 
   if (!subRef.current) {
@@ -335,16 +483,10 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   }
 
   const games = snap.liveCardGames;
-  if (games.length === 0) {
-    return <div class="w-full h-0 shrink-0 overflow-hidden" />;
-  }
+  if (games.length === 0) return <div class="w-full h-0 shrink-0 overflow-hidden" />;
 
-  const foundIdx = games.findIndex((g) => g.id === snap.activeCardGameId);
-  const activeIdx = foundIdx === -1 ? 0 : foundIdx;
-  const current = games[activeIdx];
-  const multiGame = games.length > 1;
-  const canPrev = activeIdx > 0;
-  const canNext = activeIdx < games.length - 1;
+  const { activeIdx, current, multiGame, canPrev, canNext, borderClass } =
+    resolveActiveCardContext(games, snap.activeCardGameId);
 
   const scheduleSnapBack = () => {
     timersRef.current.snap = clearTimer(timersRef.current.snap);
@@ -354,30 +496,24 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
     }, SNAPBACK_DELAY_MS);
   };
 
-  const commitStep = (dir: -1 | 1, fromX: number) => {
-    const nextIdx = stepClampedIndex(activeIdx, games.length, dir);
-    if (nextIdx === activeIdx) {
-      scheduleSnapBack();
-      return;
-    }
-    timersRef.current.frame = clearTimer(timersRef.current.frame);
-    timersRef.current.settle = clearTimer(timersRef.current.settle);
-    timersRef.current.snap = clearTimer(timersRef.current.snap);
-
+  const launchTransition = (
+    prev: { game: GameSummary; idx: number; total: number },
+    dir: -1 | 1,
+    fromX: number,
+  ) => {
+    clearAllTimers(timersRef.current);
     const nextSeq = seqRef.current + 1;
     seqRef.current = nextSeq;
     setDragX(0);
     setTrans({
-      prevGame: current,
-      prevIdx: activeIdx,
-      prevTotal: games.length,
+      prevGame: prev.game,
+      prevIdx: prev.idx,
+      prevTotal: prev.total,
       direction: dir,
       fromX,
       phase: "start",
       seq: nextSeq,
     });
-    stepCardIndex(dir);
-
     timersRef.current.frame = setTimeout(() => {
       timersRef.current.frame = null;
       setTrans((cur) => (cur && cur.seq === nextSeq ? { ...cur, phase: "run" } : cur));
@@ -388,34 +524,39 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
     }, SETTLE_FALLBACK_MS);
   };
 
+  const commitStep = (dir: -1 | 1, fromX: number) => {
+    const nextIdx = stepClampedIndex(activeIdx, games.length, dir);
+    if (nextIdx === activeIdx) {
+      scheduleSnapBack();
+      return;
+    }
+    launchTransition({ game: current, idx: activeIdx, total: games.length }, dir, fromX);
+    stepCardIndex(dir);
+  };
+
+  if (snap.cardPulseSeq !== lastPulseRef.current) {
+    lastPulseRef.current = snap.cardPulseSeq;
+    const prev = prevShownRef.current;
+    if (prev && prev.game.id !== current.id) launchTransition(prev, snap.cardPulseDir, 0);
+  }
+  prevShownRef.current = { game: current, idx: activeIdx, total: games.length };
+
   const handleSettle = () => {
     const seq = seqRef.current;
     timersRef.current.settle = clearTimer(timersRef.current.settle);
     setTrans((cur) => (cur && cur.seq === seq && cur.phase === "run" ? null : cur));
   };
 
-  const handleCardClick = () => {
-    if (shouldSuppressClick(swipeRef.current, Date.now())) return;
-    togglePopover();
-  };
-
   const handleScroll = (event?: ScrollEventPayload) => {
-    if (!multiGame) return;
     const res = consumeWheelGesture(swipeRef.current, event, Date.now(), canPrev, canNext);
-    if (res.dir !== 0) {
-      commitStep(res.dir, res.previewX);
-    } else if (res.previewX !== 0) {
+    if (res.dir !== 0) commitStep(res.dir, res.previewX);
+    else if (res.previewX !== 0) {
       setDragX(res.previewX);
       scheduleSnapBack();
     }
   };
 
-  const handleMouseDown = (event?: MouseEventPayload) => {
-    if (multiGame) beginDragSwipe(swipeRef.current, event);
-  };
-
   const handleMouseMove = (event?: MouseEventPayload) => {
-    if (!multiGame) return;
     const offset = moveDragSwipe(swipeRef.current, event, canPrev, canNext);
     if (offset !== null) {
       timersRef.current.snap = clearTimer(timersRef.current.snap);
@@ -424,29 +565,36 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   };
 
   const handleMouseUp = (event?: MouseEventPayload) => {
-    if (!multiGame) return;
     const dir = endDragSwipe(swipeRef.current, event, Date.now());
     if (dir !== 0) commitStep(dir, dragX);
     else if (dragX !== 0) setDragX(0);
   };
 
   const motion = computeActiveMotion(trans, dragX);
-  const activeKey = `in-${seqRef.current}`;
-  const settleCb = trans && trans.phase === "run" ? handleSettle : undefined;
+  const settleCb = trans?.phase === "run" ? handleSettle : undefined;
 
   return (
     <div class="w-full h-[42px] max-h-[42px] shrink-0 overflow-hidden flex flex-col justify-end pt-[4px]">
       <div
-        class="relative w-full h-[38px] shrink-0 overflow-hidden rounded-[9px] bg-surface border border-border hover:bg-surface-hover"
+        class={`relative w-full h-[38px] shrink-0 overflow-hidden rounded-[9px] bg-surface border ${borderClass} hover:bg-surface-hover`}
+        onHover={(ev) => {
+          const next = extractHoverBool(ev);
+          setHovered(next);
+          setCardHovered(next);
+        }}
         onScroll={multiGame ? handleScroll : undefined}
-        onMouseDown={multiGame ? handleMouseDown : undefined}
+        onMouseDown={multiGame ? (ev) => beginDragSwipe(swipeRef.current, ev) : undefined}
         onMouseMove={multiGame ? handleMouseMove : undefined}
         onMouseUp={multiGame ? handleMouseUp : undefined}
       >
-        <OutgoingSlide trans={trans} logoCache={snap.logoCache} />
+        <OutgoingSlide
+          trans={trans}
+          logoCache={snap.logoCache}
+          scoreFlashes={snap.scoreFlashes}
+        />
 
         <Animated
-          key={activeKey}
+          key={`in-${seqRef.current}`}
           class="absolute top-0 left-0 w-full h-full"
           x={motion.x}
           y={0}
@@ -462,8 +610,14 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
             activeIdx={activeIdx}
             total={games.length}
             logoCache={snap.logoCache}
+            scoreFlashes={snap.scoreFlashes}
+            hovered={hovered}
+            pulseDim={pulseDim}
             interactive
-            onOpenScoreboard={handleCardClick}
+            onFlipPulse={() => setPulseDim((p) => !p)}
+            onOpenScoreboard={() => {
+              if (!shouldSuppressClick(swipeRef.current, Date.now())) togglePopover();
+            }}
             onStep={(dir) => commitStep(dir, 0)}
           />
         </Animated>

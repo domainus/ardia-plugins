@@ -9,8 +9,11 @@ import {
   POLL_PRE_BG_MS,
   collectLiveTeams,
   computePollDelayMs,
+  detectScoreIncreases,
   detectScoreNotifications,
   filterTeams,
+  formatEspnDateParam,
+  normalizeHexColor,
   parseEspnScoreboard,
   parseEspnScoreboardStrict,
   parseEspnTeams,
@@ -26,6 +29,7 @@ import {
   consumeWheelSwipe,
   createSwipeState,
   endDragSwipe,
+  extractHoverBool,
   moveDragSwipe,
   rubberBandOffset,
   shouldSuppressClick,
@@ -464,7 +468,7 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     // Inertia during cooldown is ignored
     expect(consumeWheelSwipe(swipe, { dx: -40, dy: 0, unit: "pixels" }, 1150)).toBe(0);
     // Swipe right after cooldown goes back
-    expect(consumeWheelSwipe(swipe, { dx: 1, dy: 0, unit: "lines" }, 1500)).toBe(-1);
+    expect(consumeWheelSwipe(swipe, { dx: 1, dy: 0, unit: "lines" }, 1700)).toBe(-1);
 
     beginDragSwipe(swipe, { x: 180, y: 20 });
     expect(endDragSwipe(swipe, { x: 140, y: 24 }, 2000)).toBe(1);
@@ -498,5 +502,82 @@ describe("live-sports-scores ESPN parser & helpers", () => {
 
     beginDragSwipe(edgeSwipe, { x: 120, y: 20 });
     expect(moveDragSwipe(edgeSwipe, { x: 96, y: 21 }, true, true)).toBeLessThan(0);
+
+    // Momentum-tail suppression after swipe commit prevents post-settle jitter
+    const tailSwipe = createSwipeState();
+    expect(consumeWheelGesture(tailSwipe, { dx: -32, dy: 0, unit: "pixels" }, 4000, true, true).dir).toBe(1);
+    expect(consumeWheelGesture(tailSwipe, { dx: -12, dy: 0, unit: "pixels" }, 4450, true, true).previewX).toBe(0);
+    expect(consumeWheelGesture(tailSwipe, { dx: -10, dy: 0, unit: "pixels" }, 4530, true, true).previewX).toBe(0);
+    // Once momentum stops (>110ms silence after cooldown), next swipe works cleanly
+    expect(consumeWheelGesture(tailSwipe, { dx: 14, dy: 0, unit: "pixels" }, 4700, true, true).previewX).toBeGreaterThan(0);
+
+    expect(extractHoverBool(true)).toBe(true);
+    expect(extractHoverBool({ hovered: true })).toBe(true);
+    expect(extractHoverBool(false)).toBe(false);
+  });
+
+  test("parses live situation, possession, team hex color, date slates, and score increases", () => {
+    const fixedNow = new Date(2026, 11, 21, 14, 0, 0).getTime();
+    expect(formatEspnDateParam("today", fixedNow)).toBeNull();
+    expect(formatEspnDateParam("yesterday", fixedNow)).toBe("20261220");
+    expect(formatEspnDateParam("tomorrow", fixedNow)).toBe("20261222");
+    expect(scoreboardUrl("nfl", "yesterday", fixedNow)).toContain("?dates=20261220");
+    expect(normalizeHexColor("E31837")).toBe("#e31837");
+    expect(normalizeHexColor("#002244")).toBe("#002244");
+    expect(normalizeHexColor("not-hex")).toBeNull();
+
+    const sitJson = JSON.stringify({
+      events: [
+        {
+          id: "8801",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "NE @ KC",
+          competitions: [
+            {
+              status: { type: { state: "in", shortDetail: "4:12 - 3rd" } },
+              situation: {
+                possession: "12",
+                isRedZone: true,
+                shortDownDistanceText: "2nd & 4 at NE 14",
+                lastPlay: { text: "P. Mahomes pass short right to T. Kelce for 9 yards." },
+              },
+              competitors: [
+                {
+                  id: "12",
+                  homeAway: "home",
+                  score: "21",
+                  team: { id: "12", abbreviation: "KC", shortDisplayName: "Chiefs", color: "e31837" },
+                },
+                {
+                  id: "17",
+                  homeAway: "away",
+                  score: "14",
+                  team: { id: "17", abbreviation: "NE", shortDisplayName: "Patriots", color: "002244" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const parsed = parseEspnScoreboard("nfl", sitJson);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].home?.color).toBe("#e31837");
+    expect(parsed[0].home?.hasPossession).toBe(true);
+    expect(parsed[0].away?.hasPossession).toBeUndefined();
+    expect(parsed[0].situation).toEqual({
+      summary: "2nd & 4 at NE 14",
+      lastPlay: "P. Mahomes pass short right to T. Kelce for 9 yards.",
+      isRedZone: true,
+    });
+
+    const scored = [
+      {
+        ...parsed[0],
+        home: parsed[0].home ? { ...parsed[0].home, score: "28" } : null,
+      },
+    ];
+    expect(detectScoreIncreases(parsed, scored)).toEqual(["nfl:8801:home"]);
+    expect(detectScoreIncreases(scored, scored)).toEqual([]);
   });
 });

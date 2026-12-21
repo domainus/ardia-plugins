@@ -344,12 +344,14 @@ function TeamsStep(props: {
   favoriteTeams: readonly string[];
   autoPinFavorites: boolean;
   notifyFavorites: boolean;
+  autoCycleLiveCard: boolean;
   onSelectLeague: (league: LeagueId) => void;
   onRetryLeague: (league: LeagueId) => void;
   onQueryChange: (value: string) => void;
   onToggleTeam: (key: string) => void;
   onToggleAutoPin: () => void;
   onToggleNotify: () => void;
+  onToggleAutoCycle: () => void;
 }) {
   const teamLeagues = props.leagues.filter((id) => LEAGUE_BY_ID[id].kind === "team");
   const currentLeague = teamLeagues.includes(props.activeLeague)
@@ -433,6 +435,11 @@ function TeamsStep(props: {
             onToggle={props.onToggleAutoPin}
           />
           <ToggleRow
+            label="Auto-cycle when 2+ live games are pinned"
+            checked={props.autoCycleLiveCard}
+            onToggle={props.onToggleAutoCycle}
+          />
+          <ToggleRow
             label="Notify on favorite game kickoff & final"
             checked={props.notifyFavorites}
             onToggle={props.onToggleNotify}
@@ -452,6 +459,7 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
     favoriteTeams: [...props.initialPrefs.favoriteTeams],
     autoPinFavorites: props.initialPrefs.autoPinFavorites,
     notifyFavorites: props.initialPrefs.notifyFavorites,
+    autoCycleLiveCard: props.initialPrefs.autoCycleLiveCard,
   }));
   const [teamTab, setTeamTab] = cx.useState<LeagueId>(
     () => props.initialPrefs.leagues[0] ?? "nfl",
@@ -531,6 +539,7 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
             favoriteTeams={draft.favoriteTeams}
             autoPinFavorites={draft.autoPinFavorites}
             notifyFavorites={draft.notifyFavorites}
+            autoCycleLiveCard={draft.autoCycleLiveCard}
             onSelectLeague={selectTeamLeague}
             onRetryLeague={(league) => props.onLoadLeagueTeams(league, true)}
             onQueryChange={setTeamQuery}
@@ -545,6 +554,9 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
             }
             onToggleNotify={() =>
               setDraft((d) => ({ ...d, notifyFavorites: !d.notifyFavorites }))
+            }
+            onToggleAutoCycle={() =>
+              setDraft((d) => ({ ...d, autoCycleLiveCard: !d.autoCycleLiveCard }))
             }
           />
         )}

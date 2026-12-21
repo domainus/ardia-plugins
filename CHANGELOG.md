@@ -2,6 +2,14 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.22.0] - 2026-12-21
+### Added
+- **`live-sports-scores` (`v1.9.0`):**
+  - **Jitter-free 120Hz swipe physics:** Tuned `<Animated>` to a critically damped spring (`stiffness: 300, damping: 35`, zero overshoot oscillation) and added trackpad momentum-tail immunity (`520ms` cooldown + silence detection) so cards glide and settle with zero post-swipe jitter.
+  - **Footer Live Card native polish:** Hover-revealed utility buttons (`↗` & `×`), GPU-driven breathing live pulse dot, live score-tick highlight flashes (`text-success`), spring-morphing pill pager dots (`• ━━ •` for 2–4 pinned games), and possession / Red Zone cues.
+  - **Scoreboard side panel depth:** **Yesterday / Today / Tomorrow** date slate switcher, **`★ Starred`** filter pill, official ESPN **team-color hairline accents**, and live **game situation strips** (`RED ZONE`, down & distance / outs, and latest play).
+  - **System-level polish:** Wake-from-sleep drift detection for instant score refresh on laptop wake, optional 14s auto-cycle for multiple live pinned games (paused on hover or manual swipe), plus Command Bar actions (`Next Pinned Game`, `Previous Pinned Game`, `Restore Auto-Pinned Games`, `Toggle Auto-Cycle`).
+
 ## [v1.20.0] - 2026-12-21
 ### Added
 - **`live-sports-scores` (`v1.8.0`):**

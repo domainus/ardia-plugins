@@ -2,8 +2,8 @@
   "manifest": 3,
   "id": "live-sports-scores",
   "name": "Live Sports Scores",
-  "version": "1.8.0",
-  "description": "Facet-style live sports scores in your sidebar with a guided first-run onboarding wizard for placement, leagues, favorite teams, and live alerts.",
+  "version": "1.9.0",
+  "description": "Facet-style live sports scores in your sidebar with native 120Hz spring swipes, live game situation & possession cues, date slates, favorite alerts, and guided onboarding.",
   "capabilities": {
     "net": true,
     "chrome": true,
@@ -31,6 +31,22 @@
       {
         "id": "live-sports-scores.setup",
         "title": "Live Sports: Setup & Preferences"
+      },
+      {
+        "id": "live-sports-scores.next",
+        "title": "Live Sports: Next Pinned Game"
+      },
+      {
+        "id": "live-sports-scores.prev",
+        "title": "Live Sports: Previous Pinned Game"
+      },
+      {
+        "id": "live-sports-scores.restore-pins",
+        "title": "Live Sports: Restore Auto-Pinned Games"
+      },
+      {
+        "id": "live-sports-scores.toggle-cycle",
+        "title": "Live Sports: Toggle Auto-Cycle Pinned Games"
       }
     ],
     "shortcuts": [

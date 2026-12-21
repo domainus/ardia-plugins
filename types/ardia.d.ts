@@ -207,7 +207,7 @@ declare namespace JSX {
       onMouseMove?: (event?: { x?: number; y?: number; clickCount?: number }) => void;
       onMouseUp?: (event?: { x?: number; y?: number; clickCount?: number }) => void;
       onScroll?: (event?: { dx?: number; dy?: number; unit?: "pixels" | "lines" }) => void;
-      onHover?: () => void;
+      onHover?: (hovered?: unknown) => void;
       children?: unknown;
       key?: string | number;
     };
