@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.13.0] - 2026-12-21
+### Fixed
+- **`live-sports-scores` (`v1.6.0`):**
+  - Sized the `sidebar.footer` (`mode: "prepend"`) Live Activity card to exact **`41px`** (`h-[41px] max-h-[41px] shrink-0`) matching Ardia's exact `+41px` plugin footer expansion (`footer_height() + 41px = 82px`), so the solid score card with inline team logos sits cleanly **above** the native `41px` footer row with zero Downloads clipping, zero footer-icon overlap (`Sparkle` / `Sports` / `Sync`), and zero tab transparency or click-through.
+  - Removed the `mode: "wrap"` / `uiOverrides` requirement so no extra override approval is needed.
+
 ## [v1.11.1] - 2026-12-21
 ### Fixed
 - **`ai-smart-rename` (`v1.4.1`):**

@@ -145,7 +145,7 @@ async function reconcileLiveCardSlot(): Promise<void> {
       created = extractHandle(
         await registerSlot({
           slot: "sidebar.footer",
-          mode: "wrap",
+          mode: "prepend",
           view: "src/live-card.tsx",
         }),
       );
