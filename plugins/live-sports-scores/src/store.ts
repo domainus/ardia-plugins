@@ -39,6 +39,7 @@ export interface StoreSnapshot {
   teamsByLeague: Partial<Record<LeagueId, TeamOption[]>>;
   loadingTeams: LeagueId[];
   teamErrors: LeagueId[];
+  logoCache: Record<string, string>;
 }
 
 export type EditableOnboardingPrefs = Pick<
@@ -70,6 +71,7 @@ let state: StoreSnapshot = {
   teamsByLeague: {},
   loadingTeams: [],
   teamErrors: [],
+  logoCache: {},
 };
 
 let booted = false;
@@ -84,6 +86,7 @@ let reconcilePending = false;
 let pendingDockRemount = false;
 let gamesByLeague: Partial<Record<LeagueId, GameSummary[]>> = {};
 const teamFetchInFlight = new Set<LeagueId>();
+const logoFetchInFlight = new Set<string>();
 const dismissedAutoPins = new Set<string>();
 let saveChain: Promise<void> = Promise.resolve();
 
@@ -141,8 +144,8 @@ async function reconcileLiveCardSlot(): Promise<void> {
     try {
       created = extractHandle(
         await registerSlot({
-          slot: "sidebar.layout",
-          mode: "append",
+          slot: "sidebar.footer",
+          mode: "wrap",
           view: "src/live-card.tsx",
         }),
       );
@@ -302,6 +305,71 @@ function emitNotifications(
   }
 }
 
+function collectPrioritizedLogoUrls(
+  liveCardGames: readonly GameSummary[],
+  games: readonly GameSummary[],
+): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const game of [...liveCardGames, ...games]) {
+    for (const side of [game.away, game.home]) {
+      const url = side?.logo;
+      if (!url || seen.has(url) || state.logoCache[url] || logoFetchInFlight.has(url)) {
+        continue;
+      }
+      seen.add(url);
+      urls.push(url);
+    }
+  }
+  return urls.slice(0, 60);
+}
+
+async function fetchLogoDataUri(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: ESPN_HEADERS,
+      encoding: "base64",
+      timeoutMs: 6000,
+    });
+    if (res.status < 200 || res.status >= 300 || !res.body) return null;
+    const rawCt = res.headers?.["content-type"] ?? res.headers?.["Content-Type"] ?? "image/png";
+    const mime = rawCt.split(";")[0].trim() || "image/png";
+    return `data:${mime};base64,${res.body}`;
+  } catch {
+    return null;
+  }
+}
+
+async function prefetchGameLogos(
+  liveCardGames: readonly GameSummary[],
+  games: readonly GameSummary[],
+): Promise<void> {
+  const urls = collectPrioritizedLogoUrls(liveCardGames, games);
+  if (urls.length === 0) return;
+
+  const BATCH_SIZE = 6;
+  for (let i = 0; i < urls.length; i += BATCH_SIZE) {
+    const batch = urls.slice(i, i + BATCH_SIZE);
+    for (const url of batch) logoFetchInFlight.add(url);
+    const fetched = await Promise.all(
+      batch.map(async (url) => ({ url, data: await fetchLogoDataUri(url) })),
+    );
+    const additions: Record<string, string> = {};
+    let added = 0;
+    for (const item of fetched) {
+      logoFetchInFlight.delete(item.url);
+      if (item.data) {
+        additions[item.url] = item.data;
+        added += 1;
+      }
+    }
+    if (added > 0) {
+      setState({ logoCache: { ...state.logoCache, ...additions } });
+    }
+  }
+}
+
 function formatErrorStatus(failed: readonly LeagueId[], anyOk: boolean): string | null {
   if (failed.length === 0) return null;
   if (!anyOk) return "Could not reach ESPN scoreboard API";
@@ -346,7 +414,10 @@ export async function refreshScores(): Promise<void> {
       error: formatErrorStatus(failed, anyOk),
       updatedAt: anyOk ? `Updated ${formatClock(new Date())}` : state.updatedAt,
     });
-    if (anyOk) emitNotifications(prevGames, derived.games);
+    if (anyOk) {
+      emitNotifications(prevGames, derived.games);
+      void prefetchGameLogos(derived.liveCardGames, derived.games);
+    }
   } finally {
     fetchInFlight = false;
     if (state.loading) setState({ loading: false });

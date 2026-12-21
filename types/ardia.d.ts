@@ -94,7 +94,9 @@ declare module "ardia/net" {
     method?: string;
     headers?: Record<string, string>;
     body?: string;
+    bodyBase64?: string;
     timeoutMs?: number;
+    encoding?: "utf8" | "base64";
   }
   export interface FetchResponse {
     status: number;
@@ -184,6 +186,11 @@ declare namespace JSX {
       onMouseDown?: () => void;
       onHover?: () => void;
       children?: unknown;
+      key?: string | number;
+    };
+    img: {
+      src?: string;
+      class?: string;
       key?: string | number;
     };
   }

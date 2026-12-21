@@ -1,5 +1,5 @@
 import type { ViewContext } from "ardia/ui";
-import { Icon } from "ardia/widgets";
+import { Icon, NativeSlot } from "ardia/widgets";
 import {
   getSnapshot,
   openGameInTab,
@@ -12,6 +12,7 @@ import type { GameSummary } from "./leagues";
 
 function SideScorePill(props: {
   abbr: string;
+  logoData: string | null;
   score: string;
   showScore: boolean;
   bold: boolean;
@@ -27,7 +28,13 @@ function SideScorePill(props: {
   return (
     <div class="flex flex-row items-center gap-1.5 min-w-0">
       {props.reverse && props.showScore ? <div class={scoreClass}>{props.score}</div> : null}
+      {!props.reverse && props.logoData ? (
+        <img src={props.logoData} class="size-4 shrink-0" />
+      ) : null}
       <div class={abbrClass}>{props.abbr}</div>
+      {props.reverse && props.logoData ? (
+        <img src={props.logoData} class="size-4 shrink-0" />
+      ) : null}
       {!props.reverse && props.showScore ? <div class={scoreClass}>{props.score}</div> : null}
     </div>
   );
@@ -44,8 +51,11 @@ function isLeadingSide(
   return mine > other;
 }
 
-function CompactMatchup(props: { game: GameSummary }) {
-  const { game } = props;
+function CompactMatchup(props: {
+  game: GameSummary;
+  logoCache: Record<string, string>;
+}) {
+  const { game, logoCache } = props;
   if (game.kind !== "team" || !game.away || !game.home) {
     return (
       <div class="text-[11px] font-semibold text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
@@ -58,11 +68,14 @@ function CompactMatchup(props: { game: GameSummary }) {
   const homeNum = Number(game.home.score);
   const awayBold = isLeadingSide(game.phase, awayNum, homeNum, game.away.winner);
   const homeBold = isLeadingSide(game.phase, homeNum, awayNum, game.home.winner);
+  const awayLogo = game.away.logo ? (logoCache[game.away.logo] ?? null) : null;
+  const homeLogo = game.home.logo ? (logoCache[game.home.logo] ?? null) : null;
 
   return (
     <div class="flex flex-row items-center justify-between gap-2 pt-0.5">
       <SideScorePill
         abbr={game.away.abbr}
+        logoData={awayLogo}
         score={game.away.score}
         showScore={showScore}
         bold={awayBold}
@@ -72,6 +85,7 @@ function CompactMatchup(props: { game: GameSummary }) {
       </div>
       <SideScorePill
         abbr={game.home.abbr}
+        logoData={homeLogo}
         score={game.home.score}
         showScore={showScore}
         bold={homeBold}
@@ -91,7 +105,9 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   }
 
   const games = snap.liveCardGames;
-  if (games.length === 0) return null;
+  if (games.length === 0) {
+    return <NativeSlot />;
+  }
 
   const foundIdx = games.findIndex((g) => g.id === snap.activeCardGameId);
   const activeIdx = foundIdx === -1 ? 0 : foundIdx;
@@ -99,69 +115,71 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
   const isLive = current.phase === "live";
 
   return (
-    <div
-      class="absolute bottom-[46px] left-[8px] right-[8px] flex flex-col gap-1 px-2.5 py-2 rounded-[10px] bg-surface border border-border shadow-lg hover:bg-surface-hover"
-      onMouseDown={() => {}}
-      onHover={() => {}}
-    >
-      <div class="flex flex-row items-center justify-between gap-1.5">
-        <div
-          class="flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
-          onClick={togglePopover}
-        >
-          <div
-            class={
-              isLive
-                ? "size-[5px] rounded-full bg-danger shrink-0"
-                : "size-[5px] rounded-full bg-muted shrink-0"
-            }
-          />
-          <div class="text-[10px] font-semibold text-muted whitespace-nowrap shrink-0">
-            {current.leagueLabel}
-          </div>
-          <div
-            class={
-              isLive
-                ? "text-[10px] font-semibold text-danger text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
-                : "text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
-            }
-          >
-            {current.statusText}
-          </div>
-        </div>
-
-        <div class="flex flex-row items-center gap-0.5 shrink-0">
-          {games.length > 1 ? (
+    <div class="flex flex-col w-full border-t border-border">
+      <div class="px-2 pt-2 pb-1 w-full">
+        <div class="flex flex-col gap-1 px-2.5 py-2 rounded-[10px] bg-surface border border-border hover:bg-surface-hover">
+          <div class="flex flex-row items-center justify-between gap-1.5">
             <div
-              class="flex flex-row items-center gap-0.5 px-1.5 h-5 rounded-[5px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
-              onClick={() => stepCardIndex(1)}
+              class="flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+              onClick={togglePopover}
             >
-              <div class="text-[10px] text-muted whitespace-nowrap shrink-0">
-                {`${activeIdx + 1}/${games.length}`}
+              <div
+                class={
+                  isLive
+                    ? "size-[5px] rounded-full bg-danger shrink-0"
+                    : "size-[5px] rounded-full bg-muted shrink-0"
+                }
+              />
+              <div class="text-[10px] font-semibold text-muted whitespace-nowrap shrink-0">
+                {current.leagueLabel}
               </div>
-              <Icon name="chevron.right" size={9} color="muted" />
+              <div
+                class={
+                  isLive
+                    ? "text-[10px] font-semibold text-danger text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
+                    : "text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
+                }
+              >
+                {current.statusText}
+              </div>
             </div>
-          ) : null}
-          {current.url ? (
-            <div
-              class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
-              onClick={() => void openGameInTab(current.url)}
-            >
-              <Icon name="arrow.up.forward.square" size={10} color="muted" />
+
+            <div class="flex flex-row items-center gap-0.5 shrink-0">
+              {games.length > 1 ? (
+                <div
+                  class="flex flex-row items-center gap-0.5 px-1.5 h-5 rounded-[5px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
+                  onClick={() => stepCardIndex(1)}
+                >
+                  <div class="text-[10px] text-muted whitespace-nowrap shrink-0">
+                    {`${activeIdx + 1}/${games.length}`}
+                  </div>
+                  <Icon name="chevron.right" size={9} color="muted" />
+                </div>
+              ) : null}
+              {current.url ? (
+                <div
+                  class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
+                  onClick={() => void openGameInTab(current.url)}
+                >
+                  <Icon name="arrow.up.forward.square" size={10} color="muted" />
+                </div>
+              ) : null}
+              <div
+                class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
+                onClick={() => void togglePinGame(current.id)}
+              >
+                <Icon name="xmark" size={10} color="muted" />
+              </div>
             </div>
-          ) : null}
-          <div
-            class="flex flex-row items-center justify-center size-5 rounded-[5px] hover:bg-surface cursor-pointer opacity-80 hover:opacity-100"
-            onClick={() => void togglePinGame(current.id)}
-          >
-            <Icon name="xmark" size={10} color="muted" />
+          </div>
+
+          <div class="cursor-pointer" onClick={togglePopover}>
+            <CompactMatchup game={current} logoCache={snap.logoCache} />
           </div>
         </div>
       </div>
 
-      <div class="cursor-pointer" onClick={togglePopover}>
-        <CompactMatchup game={current} />
-      </div>
+      <NativeSlot />
     </div>
   );
 }

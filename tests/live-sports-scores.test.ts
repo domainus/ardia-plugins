@@ -18,6 +18,7 @@ import {
   selectActiveLiveCardGames,
   sortGames,
   teamsUrl,
+  toCompactLogoUrl,
 } from "../plugins/live-sports-scores/src/espn";
 import {
   DEFAULT_PREFS,
@@ -45,14 +46,22 @@ const SAMPLE_NBA_JSON = JSON.stringify({
               homeAway: "home",
               score: "108",
               winner: false,
-              team: { abbreviation: "LAL", shortDisplayName: "Lakers" },
+              team: {
+                abbreviation: "LAL",
+                shortDisplayName: "Lakers",
+                logo: "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/lal.png",
+              },
               records: [{ summary: "20-8" }],
             },
             {
               homeAway: "away",
               score: "104",
               winner: false,
-              team: { abbreviation: "DEN", shortDisplayName: "Nuggets" },
+              team: {
+                abbreviation: "DEN",
+                shortDisplayName: "Nuggets",
+                logo: "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/den.png",
+              },
               records: [{ summary: "19-9" }],
             },
           ],
@@ -122,6 +131,7 @@ describe("live-sports-scores ESPN parser & helpers", () => {
       score: "104",
       record: "19-9",
       winner: false,
+      logo: "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/scoreboard/den.png&w=48&h=48",
     });
     expect(live.home).toEqual({
       abbr: "LAL",
@@ -129,7 +139,9 @@ describe("live-sports-scores ESPN parser & helpers", () => {
       score: "108",
       record: "20-8",
       winner: false,
+      logo: "https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/scoreboard/lal.png&w=48&h=48",
     });
+    expect(toCompactLogoUrl("http://insecure.example/x.png")).toBeNull();
     expect(live.url).toBe("https://www.espn.com/nba/game/_/gameId/4017001");
   });
 

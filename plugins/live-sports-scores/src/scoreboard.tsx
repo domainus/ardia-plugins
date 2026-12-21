@@ -56,6 +56,7 @@ function LeagueFilterBar(props: {
 function TeamScoreLine(props: {
   abbr: string;
   name: string;
+  logoData: string | null;
   score: string;
   record: string;
   showScore: boolean;
@@ -93,7 +94,12 @@ function TeamScoreLine(props: {
           }
           onClick={props.clickable ? props.onOpenGame : undefined}
         >
-          <div class="w-[44px] text-[11px] font-semibold text-muted whitespace-nowrap shrink-0">
+          {props.logoData ? (
+            <img src={props.logoData} class="size-4 shrink-0" />
+          ) : (
+            <div class="size-4 rounded-full bg-surface-hover border border-border shrink-0" />
+          )}
+          <div class="w-[40px] text-[11px] font-semibold text-muted whitespace-nowrap shrink-0">
             {props.abbr}
           </div>
           <div class={nameClass}>{props.name}</div>
@@ -180,11 +186,12 @@ function isTeamHighlighted(
 
 function GameCardBody(props: {
   game: GameSummary;
+  logoCache: Record<string, string>;
   favoriteSet: ReadonlySet<string>;
   onToggleFavoriteTeam: (key: string) => void;
   onOpenGame: () => void;
 }) {
-  const { game } = props;
+  const { game, logoCache } = props;
   const clickable = Boolean(game.url);
 
   if (game.kind !== "team" || !game.away || !game.home) {
@@ -213,12 +220,15 @@ function GameCardBody(props: {
   const homeNum = Number(game.home.score);
   const awayKey = teamKey(game.league, game.away.abbr);
   const homeKey = teamKey(game.league, game.home.abbr);
+  const awayLogo = game.away.logo ? (logoCache[game.away.logo] ?? null) : null;
+  const homeLogo = game.home.logo ? (logoCache[game.home.logo] ?? null) : null;
 
   return (
     <div class="flex flex-col gap-1">
       <TeamScoreLine
         abbr={game.away.abbr}
         name={game.away.name}
+        logoData={awayLogo}
         score={game.away.score}
         record={game.away.record}
         showScore={showScore}
@@ -231,6 +241,7 @@ function GameCardBody(props: {
       <TeamScoreLine
         abbr={game.home.abbr}
         name={game.home.name}
+        logoData={homeLogo}
         score={game.home.score}
         record={game.home.record}
         showScore={showScore}
@@ -246,6 +257,7 @@ function GameCardBody(props: {
 
 function GameCard(props: {
   game: GameSummary;
+  logoCache: Record<string, string>;
   showPin: boolean;
   pinned: boolean;
   favorite: boolean;
@@ -269,6 +281,7 @@ function GameCard(props: {
       <div class="h-[1px] w-full bg-border opacity-50" />
       <GameCardBody
         game={props.game}
+        logoCache={props.logoCache}
         favoriteSet={props.favoriteSet}
         onToggleFavoriteTeam={props.onToggleFavoriteTeam}
         onOpenGame={props.onOpenGame}
@@ -281,6 +294,7 @@ function PhaseGroup(props: {
   title: string;
   phase: GamePhase;
   games: readonly GameSummary[];
+  logoCache: Record<string, string>;
   showPin: boolean;
   pinnedSet: ReadonlySet<string>;
   favoriteSet: ReadonlySet<string>;
@@ -309,6 +323,7 @@ function PhaseGroup(props: {
         <GameCard
           key={game.id}
           game={game}
+          logoCache={props.logoCache}
           showPin={props.showPin}
           pinned={props.pinnedSet.has(game.id)}
           favorite={isFavoriteGame(game, props.favoriteSet)}
@@ -448,6 +463,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               title="LIVE NOW"
               phase="live"
               games={liveGames}
+              logoCache={snap.logoCache}
               showPin={showPin}
               pinnedSet={pinnedSet}
               favoriteSet={favoriteSet}
@@ -459,6 +475,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               title="UPCOMING"
               phase="pre"
               games={preGames}
+              logoCache={snap.logoCache}
               showPin={showPin}
               pinnedSet={pinnedSet}
               favoriteSet={favoriteSet}
@@ -470,6 +487,7 @@ export function ScoreboardPanel(props: ScoreboardBodyProps) {
               title="FINAL"
               phase="post"
               games={postGames}
+              logoCache={snap.logoCache}
               showPin={showPin}
               pinnedSet={pinnedSet}
               favoriteSet={favoriteSet}

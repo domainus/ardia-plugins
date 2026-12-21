@@ -32,7 +32,13 @@ interface RawEspnCompetitor {
   score?: string | number | RawEspnScoreObj;
   winner?: boolean;
   order?: number;
-  team?: { abbreviation?: string; shortDisplayName?: string; displayName?: string };
+  team?: {
+    abbreviation?: string;
+    shortDisplayName?: string;
+    displayName?: string;
+    logo?: string;
+    logos?: Array<{ href?: string }>;
+  };
   athlete?: { shortName?: string; displayName?: string };
   records?: Array<{ summary?: string }>;
 }
@@ -96,12 +102,29 @@ function readScore(val: RawEspnCompetitor["score"]): string {
   return "0";
 }
 
+export function toCompactLogoUrl(rawUrl: unknown): string | null {
+  const url = readString(rawUrl);
+  if (!url.startsWith("https://")) return null;
+  const espnPrefix = "https://a.espncdn.com/i/";
+  if (url.startsWith(espnPrefix)) {
+    const relPath = url.slice("https://a.espncdn.com".length);
+    return `https://a.espncdn.com/combiner/i?img=${relPath}&w=48&h=48`;
+  }
+  return url;
+}
+
+function extractTeamLogo(team: NonNullable<RawEspnCompetitor["team"]>): string | null {
+  const direct = toCompactLogoUrl(team.logo);
+  if (direct) return direct;
+  const firstHref = Array.isArray(team.logos) ? team.logos[0]?.href : undefined;
+  return toCompactLogoUrl(firstHref);
+}
+
 function parseTeamSide(comp: RawEspnCompetitor | undefined): TeamSide | null {
   if (!comp || typeof comp !== "object") return null;
   const team = comp.team && typeof comp.team === "object" ? comp.team : {};
   const abbr = readString(team.abbreviation).toUpperCase();
-  const rawName = readString(team.shortDisplayName) || readString(team.displayName);
-  const name = rawName || abbr;
+  const name = readString(team.shortDisplayName) || readString(team.displayName) || abbr;
   if (!abbr && !name) return null;
   const firstRecord = Array.isArray(comp.records) ? comp.records[0] : undefined;
   return {
@@ -110,6 +133,7 @@ function parseTeamSide(comp: RawEspnCompetitor | undefined): TeamSide | null {
     score: readScore(comp.score),
     record: readString(firstRecord?.summary),
     winner: comp.winner === true,
+    logo: extractTeamLogo(team),
   };
 }
 
@@ -429,6 +453,7 @@ interface RawEspnTeamItem {
     abbreviation?: string;
     shortDisplayName?: string;
     displayName?: string;
+    logos?: Array<{ href?: string }>;
   };
 }
 
@@ -439,7 +464,8 @@ function toTeamOption(league: LeagueId, item: RawEspnTeamItem): TeamOption | nul
   const fullName = readString(team.displayName);
   const name = readString(team.shortDisplayName) || fullName || abbr;
   if (!abbr || !name) return null;
-  return { league, abbr, name, fullName: fullName || name };
+  const logoRaw = Array.isArray(team.logos) ? team.logos[0]?.href : undefined;
+  return { league, abbr, name, fullName: fullName || name, logo: toCompactLogoUrl(logoRaw) };
 }
 
 function extractRawTeamsList(parsed: unknown): RawEspnTeamItem[] {

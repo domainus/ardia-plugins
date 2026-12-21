@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.12.0] - 2026-12-21
+### Added & Improved
+- **`live-sports-scores` (`v1.5.0`):**
+  - **Expanded solid sidebar footer (`sidebar.footer` `mode: "wrap"` + `<NativeSlot />`):** When a game is pinned or a starred team is live, the sidebar footer cleanly expands upward to hold the Live Activity score card right above the native Downloads / Space dots / Sports / Sync row — eliminating floating translucency and tab click-through, and unregistering back to the native footer when idle.
+  - **Team logos everywhere:** Fetches crisp 48×48 PNG team logos from ESPN via `ardia/net` (`encoding: "base64"`) with in-memory caching and displays them inline across both the Scoreboard and the Footer Live Activity card.
+
 ## [v1.10.0] - 2026-12-21
 ### Added
 - **`ai-smart-rename` (`v1.4.0`):**

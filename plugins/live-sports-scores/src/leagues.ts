@@ -28,6 +28,7 @@ export interface TeamOption {
   abbr: string;
   name: string;
   fullName?: string;
+  logo?: string | null;
 }
 
 export interface TeamSide {
@@ -36,6 +37,7 @@ export interface TeamSide {
   score: string;
   record: string;
   winner: boolean;
+  logo?: string | null;
 }
 
 export interface GameSummary {
