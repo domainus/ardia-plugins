@@ -38,6 +38,8 @@ export type FolderTarget = {
   windowId?: string;
   name: string;
   label: string;
+  icon?: string | null;
+  color?: string | null;
   autoNamed?: boolean;
   pinned?: boolean;
   tabs: SiteTab[];
@@ -461,6 +463,8 @@ type WorkspaceNode = {
   label?: string;
   title?: string;
   customTitle?: string | null;
+  icon?: string | null;
+  color?: string | null;
   url?: string;
   active?: boolean;
   pinned?: boolean;
@@ -531,6 +535,8 @@ function walkWorkspaceGroups(
         windowId,
         name,
         label,
+        icon: node.icon ?? null,
+        color: node.color ?? null,
         autoNamed: !name && Boolean(label),
         pinned: Boolean(node.pinned),
         tabs,
@@ -646,34 +652,41 @@ const VALID_GROUP_COLORS: GroupColor[] = [
   "blue", "purple", "cyan", "green", "orange", "pink", "yellow", "red", "grey",
 ];
 
-const FOLDER_STYLE_ICONS = [
-  "symbol:sparkles",
+export const QUICK_STYLE_ICONS = [
+  "symbol:film.fill",
   "symbol:book.closed.fill",
-  "symbol:play.tv",
-  "symbol:gamecontroller.fill",
   "symbol:terminal.fill",
+  "symbol:gamecontroller.fill",
   "symbol:server.rack",
-  "symbol:briefcase.fill",
-  "symbol:banknote.fill",
+  "symbol:brain",
+  "symbol:cart.fill",
   "symbol:music.note",
+  "symbol:briefcase.fill",
+  "symbol:star.fill",
+];
+
+const FOLDER_STYLE_ICONS = [
+  ...QUICK_STYLE_ICONS,
+  "symbol:banknote.fill",
   "symbol:newspaper.fill",
-  "symbol:hammer.fill",
-  "symbol:lightbulb.fill",
   "symbol:mountain.2.fill",
-  "symbol:heart.fill",
   "symbol:flask.fill",
-  "symbol:bag",
-  "symbol:folder",
+  "symbol:lightbulb.fill",
+  "symbol:house.fill",
+  "symbol:paintpalette.fill",
+  "symbol:graduationcap.fill",
+  "symbol:heart.fill",
+  "symbol:flame.fill",
 ];
 
 const STYLE_RULES: Array<[RegExp, FolderStyle]> = [
-  [/(youtube|video|stream|twitch|netflix|watch|movie|anime|tv)/i, { icon: "symbol:play.tv", color: "red" }],
+  [/(youtube|video|stream|twitch|netflix|watch|movie|anime|tv)/i, { icon: "symbol:film.fill", color: "red" }],
   [/(book|novel|manga|bookwalker|read|wiki|paper|study|docs)/i, { icon: "symbol:book.closed.fill", color: "purple" }],
   [/(github|gitlab|code|dev|rust|bun|typescript|python|terminal|api)/i, { icon: "symbol:terminal.fill", color: "blue" }],
   [/(game|gaming|steam|itch\.io|proton|rpg|mod|playstation|nintendo)/i, { icon: "symbol:gamecontroller.fill", color: "orange" }],
   [/(server|homelab|truenas|netbird|docker|proxmox|nas|infra|cloud)/i, { icon: "symbol:server.rack", color: "cyan" }],
-  [/(ai|llm|agent|claude|gemini|openai|qwen|hugging|model)/i, { icon: "symbol:sparkles", color: "purple" }],
-  [/(shop|amazon|cart|buy|store|deal|ebay|price)/i, { icon: "symbol:bag", color: "yellow" }],
+  [/(ai|llm|agent|claude|gemini|openai|qwen|hugging|model)/i, { icon: "symbol:brain", color: "purple" }],
+  [/(shop|amazon|cart|buy|store|deal|ebay|price)/i, { icon: "symbol:cart.fill", color: "yellow" }],
   [/(bank|finance|money|tax|invoice|budget|stock|crypto)/i, { icon: "symbol:banknote.fill", color: "green" }],
   [/(travel|trip|hotel|flight|tokyo|kyoto|map|vacation)/i, { icon: "symbol:mountain.2.fill", color: "cyan" }],
   [/(music|spotify|audio|podcast|soundcloud)/i, { icon: "symbol:music.note", color: "pink" }],
@@ -687,7 +700,7 @@ export function suggestHeuristicFolderStyle(folder: FolderTarget): FolderStyle {
     ...folder.tabs.slice(0, 8).map((t) => `${t.title} ${hostOf(t.url)}`),
   ].join(" ");
   const matched = STYLE_RULES.find(([re]) => re.test(corpus));
-  return matched ? matched[1] : { icon: "symbol:folder", color: "blue" };
+  return matched ? matched[1] : { icon: "symbol:star.fill", color: "blue" };
 }
 
 export function buildFolderStylePayload(folder: FolderTarget, model: string): Record<string, unknown> {
@@ -720,7 +733,9 @@ export function buildFolderStylePayload(folder: FolderTarget, model: string): Re
     messages: [
       {
         role: "system",
-        content: "Pick the single best SF Symbol icon and matching group color for a browser tab folder based on its name and tabs.",
+        content:
+          "Pick the most fitting SF Symbol icon and matching group color for a browser tab folder.\n" +
+          "Icon guide: film.fill=video/YouTube/movies, book.closed.fill=books/manga/novels/reading, terminal.fill=GitHub/code/dev, gamecontroller.fill=games/Steam/Itch, server.rack=homelab/servers, brain=AI/ML, cart.fill=shopping, banknote.fill=finance, music.note=music/audio, newspaper.fill=news/articles, mountain.2.fill=travel, briefcase.fill=work, flask.fill=science, lightbulb.fill=ideas, paintpalette.fill=design/art, graduationcap.fill=study, house.fill=home, star.fill=favorites.",
       },
       {
         role: "user",

@@ -13,6 +13,7 @@ import {
   resetFolderName,
   resetTabTitle,
   runExclusive,
+  setFolderStyle,
   styleFolderById,
   subscribePanel,
   toggleAutoStripBadges,
@@ -150,6 +151,7 @@ function renderFolderList(
         onRenameFolder={() => void runExclusive(() => renameFolderById(folder.id, true))}
         onRenameTabs={() => void runExclusive(() => renameTabsInFolder(folder.id, true))}
         onStyleFolder={() => void runExclusive(() => styleFolderById(folder.id, true))}
+        onPickFolderIcon={(icon) => void runExclusive(() => setFolderStyle(folder.id, { icon }, true))}
         onRenameTab={(id) => void runExclusive(() => renameTabById(id, true))}
         onResetTab={(id) => void runExclusive(() => resetTabTitle(id, true))}
         onToggleTabLock={(id) => void toggleLock(id)}

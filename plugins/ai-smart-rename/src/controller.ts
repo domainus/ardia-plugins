@@ -887,6 +887,30 @@ export async function resetFolderName(targetFolderId?: string | null, quiet = fa
   }
 }
 
+export async function setFolderStyle(
+  targetFolderId: string,
+  patch: { icon?: string | null; color?: string },
+  quiet = true,
+): Promise<void> {
+  patchPanel({ busyId: `${targetFolderId}:style` });
+  try {
+    const op: Record<string, unknown> = { op: "group.update", group: targetFolderId };
+    if (patch.icon !== undefined) op.icon = patch.icon;
+    if (patch.color !== undefined) op.color = patch.color;
+    const reply = await callArdiaApply([op]);
+    if (!reply.ok) {
+      await reportOutcome("AI Smart Rename", `Style failed: ${reply.error ?? "rejected"}`, quiet);
+      return;
+    }
+    await pushUndoBatch([
+      { kind: "groupStyle", id: targetFolderId, from: "neutral", to: JSON.stringify(patch) },
+    ]);
+    await reportOutcome("AI Smart Rename", "Updated folder style.", quiet);
+  } finally {
+    patchPanel({ busyId: null });
+  }
+}
+
 export async function styleFolderById(targetFolderId?: string | null, quiet = false): Promise<void> {
   const current = activeTab() as unknown as SiteTab | null;
   const [folders, cfg] = await Promise.all([

@@ -243,7 +243,7 @@ describe("ai-smart-rename", () => {
       tabs: [{ id: "t1", url: "https://youtube.com/watch?v=1", title: "Video" }],
     };
     expect(suggestHeuristicFolderStyle(ytFolder)).toEqual({
-      icon: "symbol:play.tv",
+      icon: "symbol:film.fill",
       color: "red",
     });
     const stylePayload = buildFolderStylePayload(ytFolder, "ardia-tiny") as {

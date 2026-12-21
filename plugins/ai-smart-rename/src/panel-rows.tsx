@@ -1,6 +1,6 @@
 import { Icon } from "ardia/widgets";
 import type { FolderTarget, SiteTab } from "./rename";
-import { hostOf } from "./rename";
+import { QUICK_STYLE_ICONS, hostOf } from "./rename";
 import type { RenameDiff } from "./controller";
 
 function MiniIconButton(props: {
@@ -125,6 +125,83 @@ function buildFolderTabsLabel(
   return `${tabCount} Tab${tabCount === 1 ? "" : "s"}`;
 }
 
+function folderDisplayIcon(icon?: string | null): string {
+  if (!icon) return "folder";
+  if (icon.startsWith("symbol:")) return icon.slice(7) || "folder";
+  return "folder";
+}
+
+function QuickIconPicker(props: {
+  currentIcon?: string | null;
+  disabled: boolean;
+  onPickIcon: (icon: string | null) => void;
+}) {
+  return (
+    <div class="flex flex-row items-center justify-between gap-0.5 px-1.5 py-1 rounded-[8px] bg-surface border border-border">
+      {QUICK_STYLE_ICONS.map((sym) => {
+        const name = sym.slice(7);
+        const active = props.currentIcon === sym;
+        return (
+          <MiniIconButton
+            key={sym}
+            icon={name}
+            active={active}
+            disabled={props.disabled}
+            onClick={() => props.onPickIcon(sym)}
+          />
+        );
+      })}
+      <MiniIconButton
+        icon="xmark"
+        disabled={props.disabled}
+        onClick={() => props.onPickIcon(null)}
+      />
+    </div>
+  );
+}
+
+function ExpandedFolderBody(props: {
+  folder: FolderTarget;
+  disabled: boolean;
+  lockedSet: Set<string>;
+  customSet: Set<string>;
+  recentDiffs: Record<string, RenameDiff>;
+  busyId: string | null;
+  onPickFolderIcon: (icon: string | null) => void;
+  onRenameTab: (id: string) => void;
+  onResetTab: (id: string) => void;
+  onToggleTabLock: (id: string) => void;
+}) {
+  const { folder } = props;
+  return (
+    <div class="flex flex-col gap-1 pt-1">
+      {folder.kind === "group" ? (
+        <QuickIconPicker
+          currentIcon={folder.icon}
+          disabled={props.disabled}
+          onPickIcon={props.onPickFolderIcon}
+        />
+      ) : null}
+      {folder.tabs.map((tab) => (
+        <TabRow
+          key={tab.id}
+          tab={tab}
+          icon={tab.pinned ? "pin" : "globe"}
+          compact
+          locked={props.lockedSet.has(tab.id)}
+          hasCustomTitle={props.customSet.has(tab.id)}
+          diff={props.recentDiffs[tab.id]}
+          busy={props.busyId === tab.id}
+          disabled={props.disabled}
+          onRename={() => props.onRenameTab(tab.id)}
+          onReset={() => props.onResetTab(tab.id)}
+          onToggleLock={() => props.onToggleTabLock(tab.id)}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function FolderCard(props: {
   folder: FolderTarget;
   expanded: boolean;
@@ -145,6 +222,7 @@ export function FolderCard(props: {
   onRenameFolder: () => void;
   onRenameTabs: () => void;
   onStyleFolder: () => void;
+  onPickFolderIcon: (icon: string | null) => void;
   onRenameTab: (id: string) => void;
   onResetTab: (id: string) => void;
   onToggleTabLock: (id: string) => void;
@@ -165,7 +243,7 @@ export function FolderCard(props: {
           onClick={props.onToggleExpand}
         >
           <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={10} color="muted" />
-          <Icon name="folder" size={13} color="muted" />
+          <Icon name={folderDisplayIcon(folder.icon)} size={13} color="muted" />
           <div class="text-xs font-medium text-foreground text-ellipsis whitespace-nowrap overflow-hidden">
             {folder.label || folder.name || "Untitled Folder"}
           </div>
@@ -218,24 +296,18 @@ export function FolderCard(props: {
       </div>
 
       {props.expanded ? (
-        <div class="flex flex-col gap-1 pt-1">
-          {folder.tabs.map((tab) => (
-            <TabRow
-              key={tab.id}
-              tab={tab}
-              icon={tab.pinned ? "pin" : "globe"}
-              compact
-              locked={props.lockedSet.has(tab.id)}
-              hasCustomTitle={props.customSet.has(tab.id)}
-              diff={props.recentDiffs[tab.id]}
-              busy={props.busyId === tab.id}
-              disabled={props.disabled}
-              onRename={() => props.onRenameTab(tab.id)}
-              onReset={() => props.onResetTab(tab.id)}
-              onToggleLock={() => props.onToggleTabLock(tab.id)}
-            />
-          ))}
-        </div>
+        <ExpandedFolderBody
+          folder={folder}
+          disabled={props.disabled}
+          lockedSet={props.lockedSet}
+          customSet={props.customSet}
+          recentDiffs={props.recentDiffs}
+          busyId={props.busyId}
+          onPickFolderIcon={props.onPickFolderIcon}
+          onRenameTab={props.onRenameTab}
+          onResetTab={props.onResetTab}
+          onToggleTabLock={props.onToggleTabLock}
+        />
       ) : null}
     </div>
   );
