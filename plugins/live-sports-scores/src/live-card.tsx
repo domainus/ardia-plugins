@@ -113,6 +113,7 @@ function SideScorePill(props: {
   logoData: string | null;
   hasPossession: boolean;
   isRedZone: boolean;
+  isHost?: boolean;
   score: string;
   flashing: boolean;
   showScore: boolean;
@@ -127,12 +128,18 @@ function SideScorePill(props: {
   ) : null;
   const logoEl = props.logoData ? <img src={props.logoData} class="size-[14px] shrink-0" /> : null;
   const possEl = <PossessionDot active={props.hasPossession} isRedZone={props.isRedZone} />;
+  const hostEl = props.isHost ? (
+    <div class="flex flex-row items-center opacity-60 shrink-0">
+      <Icon name="house.fill" size={8} color="muted" />
+    </div>
+  ) : null;
 
   if (props.reverse) {
     return (
-      <div class="flex flex-row items-center gap-1.5 min-w-0">
+      <div class="flex flex-row items-center gap-1 min-w-0">
         {scoreEl}
         {possEl}
+        {hostEl}
         <div class={abbrClass}>{props.abbr}</div>
         {logoEl}
       </div>
@@ -159,6 +166,18 @@ function isLeadingSide(
   return mine > other;
 }
 
+function resolveLogo(
+  url: string | null | undefined,
+  logoCache: Record<string, string>,
+): string | null {
+  return url ? (logoCache[url] ?? null) : null;
+}
+
+function resolveMatchupSeparator(showScore: boolean, isNeutral: boolean): string {
+  if (showScore) return "–";
+  return isNeutral ? "vs" : "@";
+}
+
 function CompactMatchup(props: {
   game: GameSummary;
   logoCache: Record<string, string>;
@@ -177,15 +196,14 @@ function CompactMatchup(props: {
   const homeNum = Number(game.home.score);
   const awayBold = isLeadingSide(game.phase, awayNum, homeNum, game.away.winner);
   const homeBold = isLeadingSide(game.phase, homeNum, awayNum, game.home.winner);
-  const awayLogo = game.away.logo ? (logoCache[game.away.logo] ?? null) : null;
-  const homeLogo = game.home.logo ? (logoCache[game.home.logo] ?? null) : null;
   const isRedZone = game.phase === "live" && game.situation?.isRedZone === true;
+  const isNeutral = game.venue?.neutralSite === true;
 
   return (
     <div class="w-full flex flex-row items-center justify-between gap-2">
       <SideScorePill
         abbr={game.away.abbr}
-        logoData={awayLogo}
+        logoData={resolveLogo(game.away.logo, logoCache)}
         hasPossession={game.away.hasPossession === true}
         isRedZone={isRedZone}
         score={game.away.score}
@@ -194,13 +212,14 @@ function CompactMatchup(props: {
         bold={awayBold}
       />
       <div class="text-[10px] leading-[12px] text-muted whitespace-nowrap shrink-0">
-        {showScore ? "–" : "@"}
+        {resolveMatchupSeparator(showScore, isNeutral)}
       </div>
       <SideScorePill
         abbr={game.home.abbr}
-        logoData={homeLogo}
+        logoData={resolveLogo(game.home.logo, logoCache)}
         hasPossession={game.home.hasPossession === true}
         isRedZone={isRedZone}
+        isHost={!isNeutral}
         score={game.home.score}
         flashing={Boolean(scoreFlashes[`${game.id}:home`])}
         showScore={showScore}
@@ -298,6 +317,21 @@ function HoverUtilityButtons(props: {
   );
 }
 
+function resolveCardHeaderMeta(
+  game: GameSummary,
+  clockNowMs: number,
+  hovered: boolean,
+): { isLive: boolean; statusLabel: string; statusClass: string; venueHint: string } {
+  const isLive = game.phase === "live";
+  const liveText = formatLiveStatusText(game, clockNowMs);
+  const statusLabel = isLive && game.situation?.isRedZone ? `RZ · ${liveText}` : liveText;
+  const statusClass = isLive
+    ? "text-[10px] leading-[12px] font-semibold text-danger whitespace-nowrap shrink-0"
+    : "text-[10px] leading-[12px] text-muted whitespace-nowrap shrink-0";
+  const venueHint = hovered ? "" : (game.venue?.city || game.venue?.name || "");
+  return { isLive, statusLabel, statusClass, venueHint };
+}
+
 function CardSlideContent(props: {
   game: GameSummary;
   activeIdx: number;
@@ -313,21 +347,20 @@ function CardSlideContent(props: {
   onStep?: (dir: -1 | 1) => void;
 }) {
   const { game, activeIdx, total, clockNowMs, logoCache, scoreFlashes, hovered, interactive } = props;
-  const isLive = game.phase === "live";
-  const liveText = formatLiveStatusText(game, clockNowMs);
-  const statusLabel =
-    isLive && game.situation?.isRedZone ? `RZ · ${liveText}` : liveText;
+  const { isLive, statusLabel, statusClass, venueHint } = resolveCardHeaderMeta(
+    game,
+    clockNowMs,
+    hovered,
+  );
+  const openHandler = interactive ? props.onOpenScoreboard : undefined;
+  const cursorCls = interactive ? " cursor-pointer" : "";
 
   return (
     <div class="w-full h-full flex flex-col justify-center gap-[2px] px-2.5">
       <div class="flex flex-row items-center justify-between gap-1.5 h-[14px] shrink-0 overflow-hidden">
         <div
-          class={
-            interactive
-              ? "flex flex-row items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
-              : "flex flex-row items-center gap-1.5 min-w-0 flex-1"
-          }
-          onClick={interactive ? props.onOpenScoreboard : undefined}
+          class={`flex flex-row items-center gap-1.5 min-w-0 flex-1${cursorCls}`}
+          onClick={openHandler}
         >
           <BreathingLiveDot
             isLive={isLive}
@@ -338,15 +371,12 @@ function CardSlideContent(props: {
           <div class="text-[10px] leading-[12px] font-semibold text-muted whitespace-nowrap shrink-0">
             {game.leagueLabel}
           </div>
-          <div
-            class={
-              isLive
-                ? "text-[10px] leading-[12px] font-semibold text-danger text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
-                : "text-[10px] leading-[12px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0"
-            }
-          >
-            {statusLabel}
-          </div>
+          <div class={statusClass}>{statusLabel}</div>
+          {venueHint ? (
+            <div class="text-[9px] leading-[12px] text-muted opacity-75 text-ellipsis whitespace-nowrap overflow-hidden min-w-0 flex-1">
+              {`· ${venueHint}`}
+            </div>
+          ) : null}
         </div>
 
         <div class="flex flex-row items-center gap-1 shrink-0">
@@ -365,12 +395,8 @@ function CardSlideContent(props: {
       </div>
 
       <div
-        class={
-          interactive
-            ? "w-full h-[15px] shrink-0 overflow-hidden flex flex-row items-center cursor-pointer"
-            : "w-full h-[15px] shrink-0 overflow-hidden flex flex-row items-center"
-        }
-        onClick={interactive ? props.onOpenScoreboard : undefined}
+        class={`w-full h-[15px] shrink-0 overflow-hidden flex flex-row items-center${cursorCls}`}
+        onClick={openHandler}
       >
         <CompactMatchup
           game={game}

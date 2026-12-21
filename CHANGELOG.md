@@ -2,6 +2,13 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.25.0] - 2026-12-21
+### Added
+- **`live-sports-scores` (`v1.11.0`):**
+  - **Host & venue location indicators:** Parses ESPN stadium/venue name, city/state/country, and `neutralSite` flags on every game.
+  - **Scoreboard side panel:** Shows a compact `HOME` host badge (`house.fill`) on the hosting team row (omitted on neutral-site matchups) plus a dedicated venue footer strip (`mappin.and.ellipse` + `Stadium · City, ST`, with a `NEUTRAL` pill for neutral-site games like college bowls).
+  - **Footer Live Activity card:** Shows a subtle `house.fill` host icon beside the hosting team abbreviation, switches pregame separators between `@` (hosted) and `vs` (neutral site), and displays the venue city (`· Kansas City`, `· Boise`) cleanly on the top row at rest (hiding on hover when `↗` and `×` appear).
+
 ## [v1.24.0] - 2026-12-21
 ### Added & Fixed
 - **`live-sports-scores` (`v1.10.0`):**

@@ -16,6 +16,7 @@ import {
   filterTeams,
   formatEspnDateParam,
   formatLiveStatusText,
+  formatVenueLabel,
   normalizeHexColor,
   parseEspnScoreboard,
   parseEspnScoreboardStrict,
@@ -698,5 +699,92 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     ];
     expect(detectScoreIncreases(parsed, scored)).toEqual(["nfl:8801:home"]);
     expect(detectScoreIncreases(scored, scored)).toEqual([]);
+  });
+
+  test("parses game venue, city, international location, and neutral-site hosting flag", () => {
+    const venueJson = JSON.stringify({
+      events: [
+        {
+          id: "9201",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "NE @ KC",
+          competitions: [
+            {
+              neutralSite: false,
+              venue: {
+                fullName: "Arrowhead Stadium",
+                address: { city: "Kansas City", state: "MO", country: "USA" },
+              },
+              status: { type: { state: "pre", shortDetail: "8:15 PM EST" } },
+              competitors: [
+                { homeAway: "home", team: { abbreviation: "KC", shortDisplayName: "Chiefs" } },
+                { homeAway: "away", team: { abbreviation: "NE", shortDisplayName: "Patriots" } },
+              ],
+            },
+          ],
+        },
+        {
+          id: "9202",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "WMU VS TXST",
+          competitions: [
+            {
+              neutralSite: true,
+              venue: {
+                fullName: "Albertsons Stadium",
+                address: { city: "Boise", state: "ID", country: "USA" },
+              },
+              status: { type: { state: "in", shortDetail: "4:37 - 2nd" } },
+              competitors: [
+                { homeAway: "home", team: { abbreviation: "TXST", shortDisplayName: "Texas St" } },
+                { homeAway: "away", team: { abbreviation: "WMU", shortDisplayName: "W Michigan" } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const games = parseEspnScoreboard("nfl", venueJson);
+    expect(games[0].venue).toEqual({
+      name: "Arrowhead Stadium",
+      city: "Kansas City",
+      location: "Kansas City, MO",
+      neutralSite: false,
+    });
+    expect(formatVenueLabel(games[0].venue)).toBe("Arrowhead Stadium · Kansas City, MO");
+    expect(games[1].venue).toEqual({
+      name: "Albertsons Stadium",
+      city: "Boise",
+      location: "Boise, ID",
+      neutralSite: true,
+    });
+    expect(formatVenueLabel(games[1].venue)).toBe("Albertsons Stadium · Boise, ID");
+
+    const eplVenueJson = JSON.stringify({
+      events: [
+        {
+          id: "9203",
+          date: "2026-12-21T20:00:00Z",
+          shortName: "AVL @ CHE",
+          competitions: [
+            {
+              venue: {
+                fullName: "Stamford Bridge",
+                address: { city: "London", country: "England" },
+              },
+              status: { type: { state: "pre", shortDetail: "3:00 PM" } },
+              competitors: [
+                { homeAway: "home", team: { abbreviation: "CHE", shortDisplayName: "Chelsea" } },
+                { homeAway: "away", team: { abbreviation: "AVL", shortDisplayName: "Aston Villa" } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const epl = parseEspnScoreboard("epl", eplVenueJson);
+    expect(epl[0].venue?.location).toBe("London, England");
+    expect(epl[0].venue?.city).toBe("London");
+    expect(formatVenueLabel(epl[0].venue)).toBe("Stamford Bridge · London, England");
   });
 });

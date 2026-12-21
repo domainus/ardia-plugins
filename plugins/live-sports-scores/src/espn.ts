@@ -5,6 +5,7 @@ import type {
   GamePhase,
   GameSituation,
   GameSummary,
+  GameVenue,
   LeagueId,
   SportsPrefs,
   TeamOption,
@@ -69,6 +70,15 @@ interface RawEspnSituation {
   lastPlay?: { text?: string };
 }
 
+interface RawEspnVenue {
+  fullName?: string;
+  address?: {
+    city?: string;
+    state?: string;
+    country?: string;
+  };
+}
+
 interface RawEspnCompetition {
   status?: {
     clock?: number;
@@ -85,6 +95,8 @@ interface RawEspnCompetition {
   competitors?: RawEspnCompetitor[];
   broadcasts?: Array<{ names?: string[] }>;
   situation?: RawEspnSituation;
+  neutralSite?: boolean;
+  venue?: RawEspnVenue;
 }
 
 interface RawEspnEvent {
@@ -488,6 +500,47 @@ function extractSituation(
   return { possessionId, situation: { summary, lastPlay, isRedZone } };
 }
 
+function formatVenueLocation(
+  city: string,
+  state: string,
+  country: string,
+): string {
+  if (city && state) return `${city}, ${state}`;
+  const isUs = country.toUpperCase() === "USA" || country.toUpperCase() === "US";
+  if (city && country && !isUs) return `${city}, ${country}`;
+  return city || state || country;
+}
+
+function extractVenue(comp: RawEspnCompetition): GameVenue | null {
+  const venue = comp.venue;
+  const name = readString(venue?.fullName);
+  const city = readString(venue?.address?.city);
+  const state = readString(venue?.address?.state);
+  const country = readString(venue?.address?.country);
+  const location = formatVenueLocation(city, state, country);
+  const neutralSite = comp.neutralSite === true;
+  if (!name && !location && !neutralSite) return null;
+  return { name, city: city || location, location, neutralSite };
+}
+
+export function formatVenueLabel(venue: GameVenue | null | undefined): string | null {
+  if (!venue) return null;
+  if (venue.name && venue.location) return `${venue.name} · ${venue.location}`;
+  return venue.name || venue.location || null;
+}
+
+function attachGameExtras(
+  summary: GameSummary,
+  situation: GameSituation | null,
+  clock: GameClockInfo | null,
+  venue: GameVenue | null,
+): GameSummary {
+  if (situation) summary.situation = situation;
+  if (clock) summary.clock = clock;
+  if (venue) summary.venue = venue;
+  return summary;
+}
+
 function parseSingleEvent(
   league: LeagueId,
   raw: RawEspnEvent,
@@ -504,6 +557,7 @@ function parseSingleEvent(
   const status = parseStatusInfo(comp, startTimeMs);
   const { possessionId, situation } = extractSituation(comp, status.phase);
   const clock = parseGameClock(league, comp, status.phase, status.text, fetchedAtMs);
+  const venue = extractVenue(comp);
 
   const summary: GameSummary = {
     id: `${league}:${readString(raw.id)}`,
@@ -520,9 +574,7 @@ function parseSingleEvent(
     url: pickGameUrl(raw.links),
     startTimeMs,
   };
-  if (situation) summary.situation = situation;
-  if (clock) summary.clock = clock;
-  return summary;
+  return attachGameExtras(summary, situation, clock, venue);
 }
 
 export function parseEspnScoreboardStrict(

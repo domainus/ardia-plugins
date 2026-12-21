@@ -1,11 +1,17 @@
 import { Animated, Icon } from "ardia/widgets";
-import { buildFavoriteSet, formatLiveStatusText, isFavoriteGame } from "./espn";
+import {
+  buildFavoriteSet,
+  formatLiveStatusText,
+  formatVenueLabel,
+  isFavoriteGame,
+} from "./espn";
 import { LEAGUE_BY_ID, teamKey } from "./leagues";
 import type {
   DateSlate,
   GamePhase,
   GameSituation,
   GameSummary,
+  GameVenue,
   LeagueFilter,
   LeagueId,
 } from "./leagues";
@@ -145,6 +151,7 @@ function TeamScoreLine(props: {
   color: string | null;
   hasPossession: boolean;
   isRedZone: boolean;
+  isHost?: boolean;
   score: string;
   scoreFlashing: boolean;
   record: string;
@@ -189,11 +196,40 @@ function TeamScoreLine(props: {
           {props.record ? (
             <div class="text-[10px] text-muted whitespace-nowrap shrink-0">{props.record}</div>
           ) : null}
+          {props.isHost ? (
+            <div class="flex flex-row items-center gap-0.5 px-1 py-[1px] rounded-[4px] bg-surface-hover border border-border shrink-0">
+              <Icon name="house.fill" size={8} color="muted" />
+              <div class="text-[8px] font-semibold text-muted whitespace-nowrap shrink-0">
+                HOME
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
       {props.showScore ? (
         <div class={resolveDockScoreClass(props.scoreFlashing, props.highlight)}>
           {props.score}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function VenueStrip(props: { venue: GameVenue | null | undefined }) {
+  const venue = props.venue;
+  const label = formatVenueLabel(venue);
+  if (!venue || (!label && !venue.neutralSite)) return null;
+  return (
+    <div class="flex flex-row items-center gap-1.5 pt-1 border-t border-border min-w-0">
+      <Icon name="mappin.and.ellipse" size={9} color="muted" />
+      {venue.neutralSite ? (
+        <div class="px-1 py-[1px] rounded-[4px] bg-surface-hover border border-border text-[8px] font-semibold text-muted whitespace-nowrap shrink-0">
+          NEUTRAL
+        </div>
+      ) : null}
+      {label ? (
+        <div class="text-[10px] text-muted text-ellipsis whitespace-nowrap overflow-hidden min-w-0">
+          {label}
         </div>
       ) : null}
     </div>
@@ -374,6 +410,7 @@ function GameCardBody(props: {
         color={game.home.color ?? null}
         hasPossession={game.home.hasPossession === true}
         isRedZone={isRedZone}
+        isHost={game.venue?.neutralSite !== true}
         score={game.home.score}
         scoreFlashing={Boolean(scoreFlashes[`${game.id}:home`])}
         record={game.home.record}
@@ -431,6 +468,7 @@ function GameCard(props: {
       {props.game.phase === "live" ? (
         <LiveSituationStrip situation={props.game.situation} />
       ) : null}
+      <VenueStrip venue={props.game.venue} />
     </div>
   );
 }

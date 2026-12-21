@@ -1,4 +1,4 @@
-# Live Sports Scores (`v1.10.0`)
+# Live Sports Scores (`v1.11.0`)
 
 Facet-style live sports scores in Ardia Browser's sidebar with a guided first-run onboarding wizard, dynamic placement switching, multi-league coverage, and zero API keys required.
 
@@ -20,7 +20,7 @@ Re-open onboarding anytime via the **gear icon** in the scoreboard header or **C
 
 - **Shortcut:** `Mod+Alt+S` (`Cmd+Opt+S` on macOS, `Ctrl+Alt+S` on Linux) toggles the scoreboard.
 - **Pin any game:** Click the pin icon on any matchup to keep it in your Facet-style sidebar Live Activity card (swipe left/right across the card with native 120Hz GPUI spring physics or click `<` / `>` beside the morphing pill dots; hover to reveal Gamecast `↗` and unpin `×`).
-- **Live context & polish:** Breathing GPU live pulse dot, possession & Red Zone cues, live score-tick flashes, official team-color hairline accents, Yesterday / Today / Tomorrow date slates, `★ Starred` filter pill, optional 14s auto-cycle, and instant wake-from-sleep refresh.
+- **Live context & polish:** Breathing GPU live pulse dot, possession & Red Zone cues, live score-tick flashes, host (`HOME`) & stadium/city venue indicators (including neutral-site detection), official team-color hairline accents, Yesterday / Today / Tomorrow date slates, `★ Starred` filter pill, optional 14s auto-cycle, and instant wake-from-sleep refresh.
 - **Open Gamecast:** Click any matchup or the external-link icon to open its ESPN Gamecast / box score in a new tab.
 - **Real-time live game clock & background updates:** Ticks active game clocks smoothly every **1s** (automatically freezing on timeouts/halftime/stoppages when consecutive ESPN polls hold steady) and polls ESPN in detached background timers (**10s** while a live game is pinned/visible, **30s** for live games in the background or games within 15 minutes of kickoff, **60s** when the scoreboard is open without live games, **5 min** when games are later today, and **15 min** when idle), backed by a 15s watchdog so closing the scoreboard dock never interrupts live updates.
 

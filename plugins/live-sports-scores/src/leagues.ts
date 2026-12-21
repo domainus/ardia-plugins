@@ -59,6 +59,13 @@ export interface GameClockInfo {
   running: boolean;
 }
 
+export interface GameVenue {
+  name: string;
+  city: string;
+  location: string;
+  neutralSite: boolean;
+}
+
 export interface GameSummary {
   id: string;
   league: LeagueId;
@@ -75,6 +82,7 @@ export interface GameSummary {
   startTimeMs: number;
   situation?: GameSituation | null;
   clock?: GameClockInfo | null;
+  venue?: GameVenue | null;
 }
 
 export interface SportsPrefs {
