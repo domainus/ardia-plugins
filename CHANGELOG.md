@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.7.2] - 2026-12-21
+### Fixed
+- **`ai-smart-rename` (`v1.2.0`):**
+  - Removed the `menus.tab` and `menus.group` right-click slot overlays because Ardia's current `0.2.53` slot host wraps outside the context menu card and does not pass the right-clicked `tabId` / `groupId` in slot props. All rename actions remain cleanly accessible via shortcuts (`Mod+Alt+R`, `Mod+Alt+G`) and Command Bar.
+
 ## [v1.7.1] - 2026-12-21
 ### Fixed
 - **`ai-smart-rename` (`v1.1.1`):**
