@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test";
+import {
+  buildFolderRenamePayload,
+  buildSiteRenamePayload,
+  extractSnapshotSnippet,
+  isGenericFolderName,
+  isMessySiteTitle,
+  parseRenameResponse,
+  sanitizeDisplayName,
+  suggestHeuristicFolderName,
+  suggestHeuristicSiteName,
+} from "../plugins/ai-smart-rename/src/rename";
+
+describe("ai-smart-rename", () => {
+  test("detects generic and overly long folder names", () => {
+    expect(isGenericFolderName("")).toBe(true);
+    expect(isGenericFolderName("New Folder")).toBe(true);
+    expect(isGenericFolderName("Untitled Group 2")).toBe(true);
+    expect(isGenericFolderName("A Very Long Unreadable Folder Title Here")).toBe(true);
+    expect(isGenericFolderName("AI Dev")).toBe(false);
+    expect(isGenericFolderName("Home Server")).toBe(false);
+  });
+
+  test("detects messy site titles with notification counts or SEO bloat", () => {
+    expect(isMessySiteTitle("(14) Inbox - Gmail")).toBe(true);
+    expect(isMessySiteTitle("https://example.com/app")).toBe(true);
+    expect(isMessySiteTitle("Dashboard | Production Cloud Console")).toBe(true);
+    expect(isMessySiteTitle("Very Long Article Title That Overflows Sidebar")).toBe(true);
+    expect(isMessySiteTitle("Linear")).toBe(false);
+    expect(isMessySiteTitle("Bun Docs")).toBe(false);
+  });
+
+  test("sanitizes display names while preserving Unicode", () => {
+    expect(sanitizeDisplayName('<think>hmm</think>"(3) Bun PRs"')).toBe("Bun PRs");
+    expect(sanitizeDisplayName("東京旅行ガイド")).toBe("東京旅行ガイド");
+    expect(sanitizeDisplayName("A".repeat(40), 24).length).toBeLessThanOrEqual(24);
+  });
+
+  test("extractSnapshotSnippet skips redacted inputs and chrome buttons", () => {
+    const snippet = extractSnapshotSnippet({
+      refs: [
+        { role: "button", name: "Sign in" },
+        { role: "textbox", name: "Token", value: "sk-secret", redacted: true },
+        { role: "heading", name: "Kubernetes Cluster Overview" },
+        { role: "paragraph", name: "3 healthy nodes running in us-west." },
+      ],
+    });
+    expect(snippet).toContain("Kubernetes Cluster Overview");
+    expect(snippet).not.toContain("sk-secret");
+    expect(snippet).not.toContain("Sign in");
+  });
+
+  test("builds language-aware site and folder LLM payloads", () => {
+    const tab = {
+      id: "t1",
+      url: "https://github.com/oven-sh/bun/pulls",
+      title: "Pull requests · oven-sh/bun · GitHub",
+    };
+    const siteOrig = buildSiteRenamePayload(tab, "ardia-tiny", {
+      pageSnippet: "Open PRs for Bun runtime",
+      languageMode: "original",
+    }) as { messages: Array<{ content: string }> };
+    const siteEng = buildSiteRenamePayload(tab, "ardia-tiny", {
+      languageMode: "english",
+    }) as { messages: Array<{ content: string }> };
+    expect(siteOrig.messages[0].content).toContain("NEVER translate");
+    expect(siteOrig.messages[1].content).toContain("Page excerpt: Open PRs");
+    expect(siteEng.messages[0].content).toContain("Always translate");
+
+    const folderPayload = buildFolderRenamePayload(
+      {
+        kind: "group",
+        id: "g1",
+        name: "New Folder",
+        tabs: [
+          tab,
+          { id: "t2", url: "https://bun.sh/docs", title: "Bun Documentation" },
+        ],
+      },
+      "ardia-tiny",
+      { languageMode: "english" },
+    ) as { messages: Array<{ content: string }> };
+    expect(folderPayload.messages[1].content).toContain("Current folder name: New Folder");
+    expect(folderPayload.messages[1].content).toContain("Bun Documentation");
+  });
+
+  test("parses LLM JSON rename response cleanly", () => {
+    const body = JSON.stringify({
+      choices: [{ message: { content: '{"name":"Bun PRs"}' } }],
+    });
+    expect(parseRenameResponse(body)).toBe("Bun PRs");
+  });
+
+  test("heuristic fallbacks produce clean site and folder names", () => {
+    expect(
+      suggestHeuristicSiteName({
+        id: "t1",
+        url: "https://console.aws.amazon.com/ec2",
+        title: "(2) EC2 Instances | AWS Management Console",
+      }),
+    ).toBe("EC2 Instances");
+
+    expect(
+      suggestHeuristicFolderName([
+        { id: "1", url: "https://seriouseats.com/ramen", title: "Tonkotsu Ramen Recipe" },
+        { id: "2", url: "https://justonecookbook.com/ramen", title: "Homemade Ramen Broth" },
+      ]),
+    ).toContain("Ramen");
+  });
+});

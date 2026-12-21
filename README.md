@@ -18,12 +18,13 @@ Custom **Manifest v3 plugins** for [Ardia Browser](https://github.com/ardia-brow
 | [**Topic Tidy Tabs**](plugins/topic-tidy-tabs/README.md) | `1.6.0` | Groups loose unpinned tabs by semantic topic using a local tiny LLM + cached page excerpts, hooks Ardia's native broom **Tidy** button, auto-tidies after 6+ loose tabs sit idle for 90s, supports English/Original language mode, and atomic one-step undo. | `Mod+Alt+T` / `Mod+Alt+U` + native `Tidy` button |
 | [**Mutagen Sync Status**](plugins/mutagen-sync-status/README.md) | `1.5.0` | Native-styled `28×28` sync icon matching the Downloads button in the bottom-right sidebar footer, with a clickable Downloads-style popover menu showing Local/Remote endpoint health, file counts, conflict alerts, and inline **Sync Now** / **Refresh** actions. | Bottom-right footer icon + popover + Command Bar |
 | [**Live Sports Scores**](plugins/live-sports-scores/README.md) | `1.0.0` | Facet-style live sports scores across 11 leagues (NFL, NBA, NHL, MLB, EPL, UCL, MLS, NCAAF, NCAAB, UFC, F1) with a guided 3-step first-run onboarding wizard for placement (`Live Card + Icon`, `Icon + Popover`, or `Right Dock`), leagues, favorite teams, auto-pinning, and kickoff/final alerts. | `Mod+Alt+S` + Live Activity card / footer icon / dock |
+| [**AI Smart Rename**](plugins/ai-smart-rename/README.md) | `1.0.0` | Intelligently renames tabs, pinned sites, tab groups, pinned folders, and Top Apps tile folders into crisp, scannable sidebar names using your local `Qwen3.5-2B` tiny LLM + page content excerpts, with English/Original language mode, batch cleanup, and 30-step undo. | `Mod+Alt+R` (tab/site) / `Mod+Alt+G` (folder/group) + Command Bar |
 
 ---
 
 ## Quick Install (Linux & macOS)
 
-Install all four plugins from the latest GitHub Release into `~/.config/ardia/plugins/`:
+Install all five plugins from the latest GitHub Release into `~/.config/ardia/plugins/`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/domainus/ardia-plugins/main/install.sh | bash

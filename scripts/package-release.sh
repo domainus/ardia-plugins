@@ -6,7 +6,7 @@ OUT="$ROOT/dist"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-PLUGINS=(tidy-downloads topic-tidy-tabs mutagen-sync-status live-sports-scores)
+PLUGINS=(tidy-downloads topic-tidy-tabs mutagen-sync-status live-sports-scores ai-smart-rename)
 
 for plugin in "${PLUGINS[@]}"; do
   version="$(node -e "console.log(JSON.parse(require('fs').readFileSync('$ROOT/plugins/$plugin/plugin.json', 'utf8')).version)")"

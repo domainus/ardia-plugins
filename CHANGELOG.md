@@ -2,6 +2,13 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.4.0] - 2026-12-21
+### Added
+- **`ai-smart-rename` (`v1.0.0`):**
+  - **AI tab & pinned site renaming (`Mod+Alt+R`):** Uses your local `Qwen3.5-2B` tiny LLM (`ardia-tiny`) + `tabs.snapshot` page excerpts to turn noisy page titles (`(14) Pull requests · oven-sh/bun · GitHub`, AWS consoles, SEO bloat) into crisp 1–4 word sidebar names.
+  - **AI folder & tab group renaming (`Mod+Alt+G`):** Reads all tabs inside the active tab group, pinned folder, or Top Apps tile folder and synthesizes a clean 1–3 word category label.
+  - **Batch cleanup & undo:** Includes `Clean Generic Folders & Groups`, `Clean Verbose Pinned Sites`, English/Original language mode toggle, instant heuristic fallbacks, and a 30-step single/batch undo stack.
+
 ## [v1.3.0] - 2026-12-21
 ### Added
 - **`live-sports-scores` (`v1.0.0`):**

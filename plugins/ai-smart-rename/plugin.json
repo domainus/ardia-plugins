@@ -1,0 +1,63 @@
+{
+  "manifest": 3,
+  "id": "ai-smart-rename",
+  "name": "AI Smart Rename",
+  "version": "1.0.0",
+  "description": "Intelligently renames tabs, pinned sites, tab groups, and pinned folders into crisp, scannable sidebar names using your local tiny LLM (Qwen3.5-2B) + page content context, with English/original language mode and undo.",
+  "main": "src/main.ts",
+  "capabilities": {
+    "tabs": true,
+    "browser": true,
+    "cdp": true,
+    "net": true,
+    "chrome": true,
+    "shortcuts": true,
+    "storage": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "ai-smart-rename.tab",
+        "title": "AI Smart Rename: Rename Current Tab / Site"
+      },
+      {
+        "id": "ai-smart-rename.folder",
+        "title": "AI Smart Rename: Rename Current Folder / Group"
+      },
+      {
+        "id": "ai-smart-rename.clean-folders",
+        "title": "AI Smart Rename: Clean Generic Folders & Groups"
+      },
+      {
+        "id": "ai-smart-rename.clean-pinned",
+        "title": "AI Smart Rename: Clean Verbose Pinned Sites"
+      },
+      {
+        "id": "ai-smart-rename.undo",
+        "title": "AI Smart Rename: Undo Last Rename"
+      },
+      {
+        "id": "ai-smart-rename.toggle-llm",
+        "title": "AI Smart Rename: Toggle Tiny LLM Naming"
+      },
+      {
+        "id": "ai-smart-rename.toggle-content",
+        "title": "AI Smart Rename: Toggle Page Content Context"
+      },
+      {
+        "id": "ai-smart-rename.toggle-language",
+        "title": "AI Smart Rename: Toggle Language (English / Original)"
+      }
+    ],
+    "shortcuts": [
+      {
+        "command": "ai-smart-rename.tab",
+        "keys": "mod-alt-r"
+      },
+      {
+        "command": "ai-smart-rename.folder",
+        "keys": "mod-alt-g"
+      }
+    ]
+  }
+}
