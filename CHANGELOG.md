@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.16.1] - 2026-12-21
+### Changed
+- **`live-sports-scores` (`v1.6.3`):**
+  - Thorough footer padding & alignment polish: balanced **`4px`** top margin above the card with an exact **`4px`** bottom gap above the `Sparkle` / `Sports` / `Sync` hover pills (eliminating hover pill border touching), restored the wrapper to `42px` so the Downloads button sits dead-level with the right-side icons, tightened the oversized inner inter-row gap to even top/middle/bottom rhythm, and right-aligned the `×` dismiss icon flush with the right team logo.
+
 ## [v1.15.2] - 2026-12-21
 ### Changed
 - **`live-sports-scores` (`v1.6.2`):**
