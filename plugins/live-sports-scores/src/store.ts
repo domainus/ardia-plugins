@@ -1,7 +1,7 @@
-import { call } from "ardia/browser";
 import { notify, registerDock, registerSlot, unregister } from "ardia/chrome";
 import { fetch } from "ardia/net";
 import { get, set } from "ardia/storage";
+import { open as openTab } from "ardia/tabs";
 import {
   computePollDelayMs,
   detectScoreIncreases,
@@ -834,9 +834,10 @@ export async function ensureLeagueTeams(
 
 export async function openGameInTab(url: string | null): Promise<void> {
   if (!url || (!url.startsWith("https://") && !url.startsWith("http://"))) return;
+  const targetUrl = url.startsWith("http://") ? `https://${url.slice(7)}` : url;
   try {
-    await call("apply", { ops: [{ op: "open", url }] });
+    await openTab(targetUrl, { background: false });
   } catch {
-    void notify("Live Sports", `Could not open Gamecast tab: ${url}`);
+    void notify("Live Sports", `Could not open Gamecast tab: ${targetUrl}`);
   }
 }

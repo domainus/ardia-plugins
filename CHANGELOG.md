@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.23.1] - 2026-12-21
+### Fixed
+- **`live-sports-scores` (`v1.9.2`):**
+  - Fixed the external-link (`↗`) Gamecast button and matchup click-to-open: switched `openGameInTab` from the invalid `ardia/browser` `apply` call to Ardia's native `ardia/tabs` `open(url, { background: false })` API (upgrading `http://` ESPN URLs to `https://` and replacing `capabilities.browser` with `capabilities.tabs`).
+
 ## [v1.22.2] - 2026-12-21
 ### Fixed
 - **`live-sports-scores` (`v1.9.1`):**

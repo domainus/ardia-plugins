@@ -2,13 +2,13 @@
   "manifest": 3,
   "id": "live-sports-scores",
   "name": "Live Sports Scores",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "description": "Facet-style live sports scores in your sidebar with native 120Hz spring swipes, live game situation & possession cues, date slates, favorite alerts, and guided onboarding.",
   "capabilities": {
     "net": true,
     "chrome": true,
     "storage": true,
-    "browser": true,
+    "tabs": true,
     "shortcuts": true
   },
   "contributes": {

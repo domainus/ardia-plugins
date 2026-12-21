@@ -98,6 +98,18 @@ declare module "ardia/tabs" {
   }
   export function list(): TabInfo[];
   export function active(): TabInfo | null;
+  export function open(
+    url: string,
+    options?: {
+      background?: boolean;
+      windowId?: string;
+      profile?: string;
+      index?: number;
+      after?: string;
+      pin?: "tile" | "row" | boolean;
+      opensSplit?: boolean;
+    },
+  ): Promise<string | null>;
   export const opened: EventStream<TabInfo>;
   export const updated: EventStream<Partial<TabInfo>>;
   export const closed: EventStream<{ id?: string } | string>;
