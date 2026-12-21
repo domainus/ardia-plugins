@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.7.1] - 2026-12-21
+### Fixed
+- **`ai-smart-rename` (`v1.1.1`):**
+  - Styled `menus.tab` and `menus.group` slot items as a matching native dark rounded card (`rounded-[12px] bg-background border border-border shadow-xl`) and moved them to `mode: "prepend"` at the top of the right-click menu near `Rename...` so they never float unstyled or overflow off the bottom of the menu.
+
 ## [v1.7.0] - 2026-12-21
 ### Added
 - **`live-sports-scores` (`v1.2.0`):**
