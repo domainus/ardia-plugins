@@ -465,10 +465,10 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     expect(consumeWheelSwipe(swipe, { dx: 0, dy: 40, unit: "pixels" }, 1000)).toBe(0);
     expect(consumeWheelSwipe(swipe, { dx: -15, dy: 2, unit: "pixels" }, 1020)).toBe(0);
     expect(consumeWheelSwipe(swipe, { dx: -16, dy: 1, unit: "pixels" }, 1040)).toBe(1);
-    // Inertia during cooldown is ignored
+    // Same-direction inertia during cooldown is ignored
     expect(consumeWheelSwipe(swipe, { dx: -40, dy: 0, unit: "pixels" }, 1150)).toBe(0);
-    // Swipe right after cooldown goes back
-    expect(consumeWheelSwipe(swipe, { dx: 1, dy: 0, unit: "lines" }, 1700)).toBe(-1);
+    // Opposite-direction swipe back works quickly without waiting for full same-dir cooldown
+    expect(consumeWheelSwipe(swipe, { dx: 1, dy: 0, unit: "lines" }, 1250)).toBe(-1);
 
     beginDragSwipe(swipe, { x: 180, y: 20 });
     expect(endDragSwipe(swipe, { x: 140, y: 24 }, 2000)).toBe(1);
@@ -503,13 +503,13 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     beginDragSwipe(edgeSwipe, { x: 120, y: 20 });
     expect(moveDragSwipe(edgeSwipe, { x: 96, y: 21 }, true, true)).toBeLessThan(0);
 
-    // Momentum-tail suppression after swipe commit prevents post-settle jitter
+    // Same-direction momentum tail is suppressed while immediate reverse swipe back works
     const tailSwipe = createSwipeState();
     expect(consumeWheelGesture(tailSwipe, { dx: -32, dy: 0, unit: "pixels" }, 4000, true, true).dir).toBe(1);
-    expect(consumeWheelGesture(tailSwipe, { dx: -12, dy: 0, unit: "pixels" }, 4450, true, true).previewX).toBe(0);
-    expect(consumeWheelGesture(tailSwipe, { dx: -10, dy: 0, unit: "pixels" }, 4530, true, true).previewX).toBe(0);
-    // Once momentum stops (>110ms silence after cooldown), next swipe works cleanly
-    expect(consumeWheelGesture(tailSwipe, { dx: 14, dy: 0, unit: "pixels" }, 4700, true, true).previewX).toBeGreaterThan(0);
+    expect(consumeWheelGesture(tailSwipe, { dx: -12, dy: 0, unit: "pixels" }, 4300, true, true).previewX).toBe(0);
+    expect(consumeWheelGesture(tailSwipe, { dx: -10, dy: 0, unit: "pixels" }, 4370, true, true).previewX).toBe(0);
+    // Reverse swipe back works immediately after 160ms guard even while cursor stays on card
+    expect(consumeWheelGesture(tailSwipe, { dx: 30, dy: 0, unit: "pixels" }, 4420, true, true).dir).toBe(-1);
 
     expect(extractHoverBool(true)).toBe(true);
     expect(extractHoverBool({ hovered: true })).toBe(true);

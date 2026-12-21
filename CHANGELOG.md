@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.22.2] - 2026-12-21
+### Fixed
+- **`live-sports-scores` (`v1.9.1`):**
+  - Fixed consecutive back-and-forth swipes getting swallowed while the cursor stays on the score card: made trackpad momentum suppression direction-aware (opposite-direction swipes are never inertia and unlock after `160ms`), stopped bumping Ardia's view generation (`view.gen`) on sub-threshold wheel ticks, and paused the breathing live-dot re-render while hovered so `onScroll` events are never dropped under your cursor.
+
 ## [v1.22.0] - 2026-12-21
 ### Added
 - **`live-sports-scores` (`v1.9.0`):**

@@ -61,9 +61,17 @@ function clearTimer(id: ReturnType<typeof setTimeout> | null): null {
   return null;
 }
 
-function BreathingLiveDot(props: { isLive: boolean; pulseDim: boolean; onFlip: () => void }) {
+function BreathingLiveDot(props: {
+  isLive: boolean;
+  hovered: boolean;
+  pulseDim: boolean;
+  onFlip: () => void;
+}) {
   if (!props.isLive) {
     return <div class="size-[5px] rounded-full bg-muted shrink-0" />;
+  }
+  if (props.hovered) {
+    return <div class="size-[5px] rounded-full bg-danger shrink-0" />;
   }
   return (
     <Animated
@@ -320,6 +328,7 @@ function CardSlideContent(props: {
         >
           <BreathingLiveDot
             isLive={isLive}
+            hovered={hovered}
             pulseDim={props.pulseDim}
             onFlip={props.onFlipPulse}
           />
@@ -549,8 +558,9 @@ export default function LiveActivityCard(_props: unknown, cx: ViewContext) {
 
   const handleScroll = (event?: ScrollEventPayload) => {
     const res = consumeWheelGesture(swipeRef.current, event, Date.now(), canPrev, canNext);
-    if (res.dir !== 0) commitStep(res.dir, res.previewX);
-    else if (res.previewX !== 0) {
+    if (res.dir !== 0) {
+      commitStep(res.dir, 0);
+    } else if (res.bounced && res.previewX !== 0) {
       setDragX(res.previewX);
       scheduleSnapBack();
     }

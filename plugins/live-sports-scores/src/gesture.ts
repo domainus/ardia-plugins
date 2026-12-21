@@ -13,10 +13,13 @@ export interface MouseEventPayload {
 export interface SwipeState {
   accumDx: number;
   lastScrollAt: number;
+  lastCommitAt: number;
+  lastCommittedDir: -1 | 0 | 1;
   cooldownUntil: number;
   momentumTail: boolean;
   lastRawEventAt: number;
   dragStart: { x: number; y: number } | null;
+  lastDragOffset: number;
   suppressClickUntil: number;
 }
 
@@ -29,8 +32,10 @@ export interface SwipeStepOutcome {
 const LINE_TO_PX = 28;
 const WHEEL_THRESHOLD_PX = 26;
 const WHEEL_RESET_MS = 180;
-const WHEEL_COOLDOWN_MS = 520;
-const MOMENTUM_SILENCE_MS = 110;
+const SAME_DIR_COOLDOWN_MS = 420;
+const REVERSE_DIR_COOLDOWN_MS = 160;
+const MOMENTUM_SILENCE_MS = 95;
+const MOMENTUM_MAX_MS = 900;
 const DRAG_THRESHOLD_PX = 24;
 const CLICK_SUPPRESS_MS = 220;
 const MAX_PULL_PX = 26;
@@ -40,10 +45,13 @@ export function createSwipeState(): SwipeState {
   return {
     accumDx: 0,
     lastScrollAt: 0,
+    lastCommitAt: 0,
+    lastCommittedDir: 0,
     cooldownUntil: 0,
     momentumTail: false,
     lastRawEventAt: 0,
     dragStart: null,
+    lastDragOffset: 0,
     suppressClickUntil: 0,
   };
 }
@@ -85,13 +93,25 @@ function normalizeHorizontalWheel(event: ScrollEventPayload | undefined): number
   return sx;
 }
 
-function isInMomentumTail(state: SwipeState, nowMs: number): boolean {
+function shouldSuppressWheelForMomentum(
+  state: SwipeState,
+  incomingDir: -1 | 1,
+  nowMs: number,
+): boolean {
+  const sinceCommit = nowMs - state.lastCommitAt;
+  if (state.lastCommittedDir !== 0 && incomingDir !== state.lastCommittedDir) {
+    // Opposite-direction swipe is deliberate, never inertia — only enforce short bounce guard
+    if (sinceCommit < REVERSE_DIR_COOLDOWN_MS) return true;
+    state.momentumTail = false;
+    state.cooldownUntil = 0;
+    return false;
+  }
   if (nowMs < state.cooldownUntil) {
     state.lastRawEventAt = nowMs;
     return true;
   }
   if (!state.momentumTail) return false;
-  if (nowMs - state.lastRawEventAt < MOMENTUM_SILENCE_MS) {
+  if (sinceCommit < MOMENTUM_MAX_MS && nowMs - state.lastRawEventAt < MOMENTUM_SILENCE_MS) {
     state.lastRawEventAt = nowMs;
     return true;
   }
@@ -106,14 +126,18 @@ export function consumeWheelGesture(
   canPrev: boolean,
   canNext: boolean,
 ): SwipeStepOutcome {
-  if (isInMomentumTail(state, nowMs)) {
-    state.accumDx = 0;
-    return { dir: 0, previewX: 0, bounced: false };
-  }
   const sx = normalizeHorizontalWheel(event);
   if (sx === 0) return { dir: 0, previewX: 0, bounced: false };
 
+  const incomingDir: -1 | 1 = sx < 0 ? 1 : -1;
+  if (shouldSuppressWheelForMomentum(state, incomingDir, nowMs)) {
+    state.accumDx = 0;
+    return { dir: 0, previewX: 0, bounced: false };
+  }
+
   if (nowMs - state.lastScrollAt > WHEEL_RESET_MS) state.accumDx = 0;
+  // Reset accumulator immediately when user reverses horizontal direction mid-gesture
+  if (state.accumDx !== 0 && (state.accumDx < 0) !== (sx < 0)) state.accumDx = 0;
   state.accumDx += sx;
   state.lastScrollAt = nowMs;
   state.lastRawEventAt = nowMs;
@@ -126,7 +150,9 @@ export function consumeWheelGesture(
 
   const dir: -1 | 1 = state.accumDx < 0 ? 1 : -1;
   state.accumDx = 0;
-  state.cooldownUntil = nowMs + WHEEL_COOLDOWN_MS;
+  state.lastCommitAt = nowMs;
+  state.lastCommittedDir = dir;
+  state.cooldownUntil = nowMs + SAME_DIR_COOLDOWN_MS;
   state.momentumTail = true;
   if (!canMove) return { dir: 0, previewX, bounced: true };
   return { dir, previewX, bounced: false };
@@ -146,6 +172,7 @@ export function beginDragSwipe(
 ): void {
   if (typeof event?.x === "number" && typeof event?.y === "number") {
     state.dragStart = { x: event.x, y: event.y };
+    state.lastDragOffset = 0;
   }
 }
 
@@ -162,7 +189,10 @@ export function moveDragSwipe(
   const dx = event.x - start.x;
   const dy = event.y - start.y;
   if (Math.abs(dx) < 4 || Math.abs(dx) <= Math.abs(dy)) return null;
-  return rubberBandOffset(dx, canSwipeDir(dx, canPrev, canNext));
+  const nextOffset = rubberBandOffset(dx, canSwipeDir(dx, canPrev, canNext));
+  if (Math.abs(nextOffset - state.lastDragOffset) < 3) return null;
+  state.lastDragOffset = nextOffset;
+  return nextOffset;
 }
 
 export function endDragSwipe(
@@ -172,6 +202,7 @@ export function endDragSwipe(
 ): -1 | 0 | 1 {
   const start = state.dragStart;
   state.dragStart = null;
+  state.lastDragOffset = 0;
   if (!start || typeof event?.x !== "number" || typeof event?.y !== "number") {
     return 0;
   }
