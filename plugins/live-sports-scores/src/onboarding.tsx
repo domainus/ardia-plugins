@@ -31,7 +31,7 @@ const PLACEMENT_OPTIONS: ReadonlyArray<{
     icon: "sidebar.left",
     title: "Live Card + Icon",
     badge: "Facet-style",
-    desc: "Compact live card above the sidebar footer when pinned or favorite games are live (auto-hides to 0px when idle), plus a footer icon to open the full scoreboard panel.",
+    desc: "Compact live score card pinned cleanly in your sidebar whenever pinned or starred-team games are live (auto-hides to 0px when idle), plus a footer icon to toggle the full scoreboard.",
   },
   {
     id: "icon-only",
@@ -123,7 +123,7 @@ function PlacementStep(props: {
                     {opt.title}
                   </div>
                   {opt.badge ? (
-                    <div class="px-1.5 py-0.5 rounded-[5px] bg-surface border border-accent text-[9px] font-semibold text-accent">
+                    <div class="px-1.5 py-0.5 rounded-[5px] bg-surface border border-accent text-[9px] font-semibold text-accent whitespace-nowrap shrink-0">
                       {opt.badge}
                     </div>
                   ) : null}
@@ -162,7 +162,7 @@ function LeaguesStep(props: {
     <div class="flex flex-col gap-2.5">
       <div class="flex flex-row items-center justify-between">
         <div class="text-[11px] text-muted">Select at least one league:</div>
-        <div class="text-[11px] text-accent font-semibold">
+        <div class="text-[11px] text-accent font-semibold whitespace-nowrap shrink-0">
           {props.selected.length} selected
         </div>
       </div>

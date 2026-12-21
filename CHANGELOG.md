@@ -2,6 +2,13 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.8.0] - 2026-12-21
+### Fixed & Improved
+- **`live-sports-scores` (`v1.3.0`):**
+  - Moved the Facet-style Live Activity card from `sidebar.footer` into `sidebar.pinned` (`append`), completely eliminating bottom Downloads button clipping and overlapping Sports/Sync footer icons.
+  - Fixed all scoreboard text-wrapping and badge layout glitches: crisp single-line `N LIVE` pill (no wrapped circle), dedicated single-line TV broadcast chip (`ESPN`) instead of wrapped `· ESPN`, wider `46px` nowrap team abbreviation column (`WASH`, `TXST`, `GASO`, `M-OH` never split mid-word), and `whitespace-nowrap` across all pills, headers, and scores.
+  - Hardened automatic pinning of live starred-team games: matches ESPN abbreviation aliases (`WAS`/`WSH`, `JAC`/`JAX`, `LA`/`LAR`, etc.), reflects auto-pinned games as filled accent pins in the scoreboard, displays a `1/N ›` pager for multiple active games, and supports one-click session dismiss via `×`.
+
 ## [v1.7.2] - 2026-12-21
 ### Fixed
 - **`ai-smart-rename` (`v1.2.0`):**

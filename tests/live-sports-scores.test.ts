@@ -297,4 +297,28 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     const starredFirst = filterTeams(parsed, "", new Set([teamKey("nfl", "JAX")]));
     expect(starredFirst[0].abbr).toBe("JAX");
   });
+
+  test("auto-pins starred teams across alias abbreviations and respects session dismiss", () => {
+    const games = parseEspnScoreboard("nba", SAMPLE_NBA_JSON);
+    const wshGame: GameSummary = {
+      ...games[0],
+      id: "nfl:999",
+      league: "nfl",
+      leagueLabel: "NFL",
+      phase: "live",
+      away: { abbr: "WAS", name: "Commanders", score: "17", record: "9-5", winner: false },
+      home: { abbr: "PHI", name: "Eagles", score: "14", record: "11-3", winner: false },
+    };
+    const prefs: SportsPrefs = {
+      ...DEFAULT_PREFS,
+      onboarded: true,
+      favoriteTeams: [teamKey("nfl", "WSH")],
+      pinnedGameIds: [],
+      autoPinFavorites: true,
+    };
+    expect(selectActiveLiveCardGames([wshGame], prefs).map((g) => g.id)).toEqual(["nfl:999"]);
+    expect(
+      selectActiveLiveCardGames([wshGame], prefs, new Set(["nfl:999"])).map((g) => g.id),
+    ).toEqual([]);
+  });
 });

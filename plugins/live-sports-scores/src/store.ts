@@ -59,6 +59,7 @@ let state: StoreSnapshot = {
 };
 
 const teamFetchInFlight = new Set<LeagueId>();
+const dismissedAutoPins = new Set<string>();
 
 let booted = false;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -119,16 +120,15 @@ async function syncDynamicRegistration(
 }
 
 async function reconcileDynamicChrome(forceRemountDock = false): Promise<void> {
+  const allowCard = state.prefs.placement !== "icon-only";
   const wantCard =
-    state.prefs.onboarded &&
-    state.prefs.placement === "live-card" &&
-    state.liveCardGames.length > 0;
+    state.prefs.onboarded && allowCard && state.liveCardGames.length > 0;
   const wantDock = state.onboardingOpen || state.popoverOpen;
 
   liveCardHandle = await syncDynamicRegistration(wantCard, liveCardHandle, () =>
     registerSlot({
-      slot: "sidebar.footer",
-      mode: "prepend",
+      slot: "sidebar.pinned",
+      mode: "append",
       view: "src/live-card.tsx",
     }),
   );
@@ -176,7 +176,7 @@ function recomputeDerivedGames(games: GameSummary[], prefs: SportsPrefs): {
   cardIndex: number;
 } {
   const sorted = sortGames(games, prefs.favoriteTeams, prefs.pinnedGameIds);
-  const liveCardGames = selectActiveLiveCardGames(sorted, prefs);
+  const liveCardGames = selectActiveLiveCardGames(sorted, prefs, dismissedAutoPins);
   const maxIdx = Math.max(0, liveCardGames.length - 1);
   return {
     sorted,
@@ -325,10 +325,20 @@ export async function completeOnboarding(nextPrefs: SportsPrefs): Promise<void> 
 
 export async function togglePinGame(gameId: string): Promise<void> {
   const existing = state.prefs.pinnedGameIds;
-  const has = existing.includes(gameId);
-  const pinnedGameIds = has
-    ? existing.filter((id) => id !== gameId)
-    : [...existing, gameId];
+  const isManual = existing.includes(gameId);
+  const isShownOnCard = state.liveCardGames.some((g) => g.id === gameId);
+
+  let pinnedGameIds = existing;
+  if (isManual) {
+    pinnedGameIds = existing.filter((id) => id !== gameId);
+    dismissedAutoPins.add(gameId);
+  } else if (isShownOnCard) {
+    dismissedAutoPins.add(gameId);
+  } else {
+    dismissedAutoPins.delete(gameId);
+    pinnedGameIds = [...existing, gameId];
+  }
+
   const nextPrefs: SportsPrefs = { ...state.prefs, pinnedGameIds };
   const derived = recomputeDerivedGames(state.games, nextPrefs);
   setState({

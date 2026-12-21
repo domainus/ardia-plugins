@@ -163,11 +163,50 @@ export function parseEspnScoreboard(league: LeagueId, jsonText: string): GameSum
   return out;
 }
 
+const ABBR_ALIASES: Record<string, string> = {
+  WAS: "WSH",
+  JAC: "JAX",
+  LA: "LAR",
+  SFO: "SF",
+  TBB: "TB",
+  GBP: "GB",
+  NEP: "NE",
+  NOS: "NO",
+  KCC: "KC",
+  LVR: "LV",
+};
+
+function canonicalAbbr(abbr: string): string {
+  const upper = abbr.trim().toUpperCase();
+  return ABBR_ALIASES[upper] ?? upper;
+}
+
+function buildFavoriteLookup(favorites: ReadonlySet<string>): Set<string> {
+  const expanded = new Set<string>();
+  for (const key of favorites) {
+    expanded.add(key);
+    const sep = key.indexOf(":");
+    if (sep > 0) {
+      const league = key.slice(0, sep);
+      const abbr = key.slice(sep + 1);
+      expanded.add(`${league}:${canonicalAbbr(abbr)}`);
+    }
+  }
+  return expanded;
+}
+
 export function isFavoriteGame(game: GameSummary, favorites: ReadonlySet<string>): boolean {
   if (favorites.size === 0 || game.kind !== "team") return false;
-  const awayFav = game.away ? favorites.has(teamKey(game.league, game.away.abbr)) : false;
-  const homeFav = game.home ? favorites.has(teamKey(game.league, game.home.abbr)) : false;
-  return awayFav || homeFav;
+  const lookup = buildFavoriteLookup(favorites);
+  const awayMatch =
+    game.away !== null &&
+    (lookup.has(teamKey(game.league, game.away.abbr)) ||
+      lookup.has(teamKey(game.league, canonicalAbbr(game.away.abbr))));
+  const homeMatch =
+    game.home !== null &&
+    (lookup.has(teamKey(game.league, game.home.abbr)) ||
+      lookup.has(teamKey(game.league, canonicalAbbr(game.home.abbr))));
+  return awayMatch || homeMatch;
 }
 
 function phaseRank(phase: GamePhase): number {
@@ -202,6 +241,7 @@ export function sortGames(
 export function selectActiveLiveCardGames(
   games: readonly GameSummary[],
   prefs: SportsPrefs,
+  dismissedIds: ReadonlySet<string> = new Set(),
 ): GameSummary[] {
   const pinSet = new Set(prefs.pinnedGameIds);
   const favSet = new Set(prefs.favoriteTeams);
@@ -211,13 +251,16 @@ export function selectActiveLiveCardGames(
   for (const game of games) {
     const manuallyPinned = pinSet.has(game.id);
     const autoPinnedFav =
-      prefs.autoPinFavorites && game.phase === "live" && isFavoriteGame(game, favSet);
+      prefs.autoPinFavorites &&
+      game.phase === "live" &&
+      !dismissedIds.has(game.id) &&
+      isFavoriteGame(game, favSet);
     if ((manuallyPinned || autoPinnedFav) && !seen.has(game.id)) {
       seen.add(game.id);
       selected.push(game);
     }
   }
-  return selected.slice(0, 4);
+  return selected.slice(0, 6);
 }
 
 export function computePollDelayMs(
