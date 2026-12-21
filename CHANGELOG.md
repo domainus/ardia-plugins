@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.15.1] - 2026-12-21
+### Changed
+- **`live-sports-scores` (`v1.6.1`):**
+  - Expanded the `sidebar.footer` Live Activity card from `37px` to a roomier **`44px`** (`h-[45px]` slot wrapper, `gap-[3px]`, `px-2.5`, `10px` header, `12px` scores, `15×15` inline logos) using the spare gap above the footer buttons while keeping Downloads, Space dots, and the right-side icons cleanly aligned and unclipped below.
+
 ## [v1.13.0] - 2026-12-21
 ### Fixed
 - **`live-sports-scores` (`v1.6.0`):**
