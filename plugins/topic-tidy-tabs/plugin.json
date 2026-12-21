@@ -2,7 +2,7 @@
   "manifest": 3,
   "id": "topic-tidy-tabs",
   "name": "Topic Tidy Tabs",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Groups loose unpinned tabs by semantic topic using a tiny local LLM + page content snippets, hooking Ardia's native Tidy button with auto-tidy, English/original language mode, and one-step undo.",
   "main": "src/main.ts",
   "capabilities": {

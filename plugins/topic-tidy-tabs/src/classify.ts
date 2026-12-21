@@ -251,6 +251,20 @@ function iconForTopicName(name: string): string {
   return matched ? matched[1] : "symbol:sparkles";
 }
 
+const VAGUE_TOPICS = new Set([
+  "none", "other", "misc", "general", "various", "tabs", "websites", "sites",
+  "pages", "web", "browser", "tools", "software", "tech", "reading", "media",
+  "platforms", "apps", "links", "untitled", "unknown",
+]);
+
+function cleanTopicLabel(raw: string): string {
+  return raw
+    .replace(/\.{2,}$|…+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 32);
+}
+
 export function buildLlmTabClusterPayload(
   tabs: LooseTab[],
   model: string,
@@ -265,41 +279,45 @@ export function buildLlmTabClusterPayload(
     return snippet ? `${idx + 1}: ${title} (${host}) — ${snippet}` : `${idx + 1}: ${title} (${host})`;
   });
 
-  const maxGroups = Math.max(1, Math.floor(n / 2));
-  const systemPrompt =
+  const langRule =
     languageMode === "english"
-      ? 'Group related browser tabs into semantic topics using their titles, domains, and page excerpts. Return JSON {"groups":[{"name":"English Topic","color":"blue|purple|cyan|green|orange|pink|yellow|red|grey","tabs":[1,2]}]}. Always translate and write every group name in concise 1-3 word English Title Case. Only include groups of 2 or more truly related tabs; omit unrelated singletons. Each tab number may appear in at most one group.'
-      : 'Group related browser tabs into semantic topics using their titles, domains, and page excerpts. Return JSON {"groups":[{"name":"<same language as those tabs>","color":"blue|purple|cyan|green|orange|pink|yellow|red|grey","tabs":[1,2]}]}. IMPORTANT: Match each group name to the exact language and script of its tabs (e.g. if the tabs are in Japanese, write the name in Japanese like "ラーメン"; if in Spanish, write in Spanish; if in English, write in English). Do NOT translate non-English tab titles into English. Only include groups of 2 or more truly related tabs; omit unrelated singletons. Each tab number may appear in at most one group.';
+      ? "Always translate and write every topic in concise 1-3 word English Title Case."
+      : "IMPORTANT: Match each topic to the exact language and script of its tab (e.g. Japanese -> Japanese, English -> English). Do NOT translate non-English titles into English.";
+
+  const systemPrompt =
+    `Label each browser tab with a concise, accurate 1-3 word topic. ${langRule}\n` +
+    '- If 2+ tabs belong to the EXACT SAME specific project, book/series, trip, or subject, give them the IDENTICAL topic string (e.g. "Bun" for Bun docs + Bun PRs; "Kyoto Trip" for Kyoto hotels + Shinkansen tickets).\n' +
+    '- If a tab does NOT share a specific topic with any other tab, give it its own distinct specific topic — NEVER lump unrelated tabs under vague umbrellas like "Tech", "Tools", "Reading", "Software", or "General".\n' +
+    "Output one entry per tab 1..N in order.";
 
   return {
     model,
     temperature: 0,
-    max_tokens: Math.min(360, 140 + maxGroups * 45),
+    max_tokens: Math.min(640, 80 + n * 36),
     cache_prompt: true,
     chat_template_kwargs: { enable_thinking: false },
     response_format: {
       type: "json_schema",
       json_schema: {
-        name: "tab_topic_groups",
+        name: "tab_topics",
         strict: true,
         schema: {
           type: "object",
           properties: {
-            groups: {
+            items: {
               type: "array",
               items: {
                 type: "object",
                 properties: {
-                  name: { type: "string" },
-                  color: { type: "string", enum: ALL_COLORS },
-                  tabs: { type: "array", minItems: 2, items: { type: "integer" } },
+                  tab: { type: "integer" },
+                  topic: { type: "string" },
                 },
-                required: ["name", "color", "tabs"],
+                required: ["tab", "topic"],
                 additionalProperties: false,
               },
             },
           },
-          required: ["groups"],
+          required: ["items"],
           additionalProperties: false,
         },
       },
@@ -325,27 +343,57 @@ function parseJsonLoose(content: string): unknown {
   }
 }
 
-export function parseLlmClusterResponse(responseBody: string, tabs: LooseTab[]): TopicCluster[] {
+function normalizePerTabItems(rawItems: unknown[], tabs: LooseTab[]): TopicCluster[] {
+  const validTabIds = new Set(tabs.map((t) => t.id));
+  const used = new Set<string>();
+  const buckets = new Map<string, { name: string; tabIds: string[] }>();
+
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as { tab?: unknown; topic?: unknown };
+    const tabId = resolveTabRef(obj.tab, tabs, validTabIds);
+    const label = typeof obj.topic === "string" ? cleanTopicLabel(obj.topic) : "";
+    const key = label.toLowerCase();
+    if (!tabId || used.has(tabId) || !key || VAGUE_TOPICS.has(key)) continue;
+
+    used.add(tabId);
+    const bucket = buckets.get(key) ?? { name: label, tabIds: [] };
+    bucket.tabIds.push(tabId);
+    buckets.set(key, bucket);
+  }
+
+  let colorIdx = 0;
+  return Array.from(buckets.values())
+    .filter((b) => b.tabIds.length >= 2)
+    .map((b) => ({
+      name: b.name,
+      color: FALLBACK_COLORS[colorIdx++ % FALLBACK_COLORS.length],
+      icon: iconForTopicName(b.name),
+      tabIds: b.tabIds,
+    }));
+}
+
+export function parseLlmClusterResponse(responseBody: string, tabs: LooseTab[]): TopicCluster[] | null {
   let parsed: { choices?: Array<{ message?: { content?: string } }> };
   try {
     parsed = JSON.parse(responseBody) as { choices?: Array<{ message?: { content?: string } }> };
   } catch {
-    return [];
+    return null;
   }
 
   const content = (parsed.choices?.[0]?.message?.content || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .trim();
-  if (!content) return [];
+  if (!content) return null;
 
   const data = parseJsonLoose(content);
-  const rawGroups = Array.isArray(data)
-    ? data
-    : data && typeof data === "object" && Array.isArray((data as { groups?: unknown }).groups)
-      ? (data as { groups: unknown[] }).groups
-      : [];
+  if (!data || typeof data !== "object") return null;
 
-  return normalizeLlmClusters(rawGroups, tabs);
+  if (Array.isArray(data)) return normalizeLlmClusters(data, tabs);
+  const obj = data as { items?: unknown; groups?: unknown };
+  if (Array.isArray(obj.items)) return normalizePerTabItems(obj.items, tabs);
+  if (Array.isArray(obj.groups)) return normalizeLlmClusters(obj.groups, tabs);
+  return null;
 }
 
 function matchTopicRule(tab: LooseTab): TopicRule | null {

@@ -74,8 +74,60 @@ describe("topic-tidy-tabs", () => {
     });
     const clusters = parseLlmClusterResponse(body, tabs);
     expect(clusters).toHaveLength(1);
-    expect(clusters[0].name).toBe("ラーメン");
-    expect(clusters[0].tabIds).toEqual(["j1", "j2"]);
+    expect(clusters?.[0].name).toBe("ラーメン");
+    expect(clusters?.[0].tabIds).toEqual(["j1", "j2"]);
+  });
+
+  test("groups per-tab LLM items strictly and drops singletons and vague umbrellas", () => {
+    const tabs = [
+      tab("a1", "https://ardia.browser/changelog", "Ardia release notes"),
+      tab("n1", "https://patreon.com/post/1", "[V1] The Rise of the Underdog"),
+      tab("n2", "https://drive.google.com/file/1", "The Rise of the Underdog"),
+      tab("z1", "https://zed.dev", "Zed Editor"),
+      tab("m1", "https://example.com/1", "Misc A"),
+      tab("m2", "https://example.com/2", "Misc B"),
+    ];
+    const body = JSON.stringify({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              items: [
+                { tab: 1, topic: "Ardia Release Notes" },
+                { tab: 2, topic: "The Rise of the Underdog..." },
+                { tab: 3, topic: "The Rise of the Underdog" },
+                { tab: 4, topic: "Zed Editor" },
+                { tab: 5, topic: "Tools" },
+                { tab: 6, topic: "Tools" },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    const clusters = parseLlmClusterResponse(body, tabs);
+    expect(clusters).toHaveLength(1);
+    expect(clusters?.[0].name).toBe("The Rise of the Underdog");
+    expect(clusters?.[0].tabIds).toEqual(["n1", "n2"]);
+  });
+
+  test("returns empty array (not null) when LLM intentionally leaves all tabs ungrouped", () => {
+    const tabs = [tab("1", "https://a.example", "A"), tab("2", "https://b.example", "B")];
+    const body = JSON.stringify({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              items: [
+                { tab: 1, topic: "Alpha" },
+                { tab: 2, topic: "Beta" },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    expect(parseLlmClusterResponse(body, tabs)).toEqual([]);
   });
 
   test("extractSnapshotSnippet strips redacted entries and chrome buttons", () => {

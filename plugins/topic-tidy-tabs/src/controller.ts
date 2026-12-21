@@ -149,9 +149,9 @@ export function ensureTabEvents(): void {
   } catch {}
 }
 
-async function readBoolSetting(key: string): Promise<boolean> {
+async function readBoolSetting(key: string, defaultValue = true): Promise<boolean> {
   const val = await get(key);
-  return val === undefined || val === null ? true : Boolean(val);
+  return val === undefined || val === null ? defaultValue : Boolean(val);
 }
 
 async function getLanguageMode(): Promise<LanguageMode> {
@@ -266,8 +266,7 @@ async function tryLlmCluster(tabs: LooseTab[]): Promise<TopicCluster[] | null> {
     })) as { status: number; body?: string };
 
     if (!resp || resp.status < 200 || resp.status >= 300 || !resp.body) return null;
-    const clusters = parseLlmClusterResponse(resp.body, tabs);
-    return clusters.length > 0 ? clusters : null;
+    return parseLlmClusterResponse(resp.body, tabs);
   } catch (err) {
     console.warn("[topic-tidy-tabs] tiny LLM fallback to built-in classifier:", String(err));
     return null;
@@ -275,7 +274,10 @@ async function tryLlmCluster(tabs: LooseTab[]): Promise<TopicCluster[] | null> {
 }
 
 async function selectTabsToTidy(manual: boolean): Promise<LooseTab[] | null> {
-  if (!manual && (!(await readBoolSetting(AUTO_ENABLED_KEY)) || Date.now() - lastAutoRunAt < AUTO_COOLDOWN_MS)) {
+  if (
+    !manual &&
+    (!(await readBoolSetting(AUTO_ENABLED_KEY, false)) || Date.now() - lastAutoRunAt < AUTO_COOLDOWN_MS)
+  ) {
     return null;
   }
 
@@ -418,7 +420,7 @@ export async function undoLastTidy(): Promise<void> {
 }
 
 export async function toggleAuto(): Promise<void> {
-  const next = !(await readBoolSetting(AUTO_ENABLED_KEY));
+  const next = !(await readBoolSetting(AUTO_ENABLED_KEY, false));
   await set(AUTO_ENABLED_KEY, next);
   if (!next && autoTimer) {
     clearTimeout(autoTimer);
