@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_URL="${ARDIA_PLUGINS_REPO:-https://github.com/domainus/ardia-plugins}"
 DEST="${ARDIA_PLUGINS_DIR:-$HOME/.config/ardia/plugins}"
-ALL_PLUGINS=(tidy-downloads topic-tidy-tabs mutagen-sync-status)
+ALL_PLUGINS=(tidy-downloads topic-tidy-tabs mutagen-sync-status live-sports-scores)
 
 usage() {
   cat <<EOF
@@ -17,8 +17,9 @@ Plugins:
   tidy-downloads       Auto-rename messy downloads with local LLM + page context
   topic-tidy-tabs      Semantic topic tab grouping + auto-tidy + native Tidy hook
   mutagen-sync-status  Inline Mutagen sync indicator beside the Downloads button
+  live-sports-scores   Facet-style live sports scores with guided onboarding
 
-If no plugin names are passed, all three plugins are installed.
+If no plugin names are passed, all four plugins are installed.
 EOF
 }
 

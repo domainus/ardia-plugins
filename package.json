@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Manifest v3 plugins for Ardia Browser: Tidy Downloads, Topic Tidy Tabs, and Mutagen Sync Status.",
+  "description": "Manifest v3 plugins for Ardia Browser: Tidy Downloads, Topic Tidy Tabs, Mutagen Sync Status, and Live Sports Scores.",
   "scripts": {
     "validate": "bun run scripts/validate-manifests.ts",
     "typecheck": "tsc --noEmit",

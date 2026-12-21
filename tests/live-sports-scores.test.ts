@@ -1,0 +1,265 @@
+import { describe, expect, test } from "bun:test";
+import {
+  POLL_IDLE_BG_MS,
+  POLL_LIVE_MS,
+  POLL_OPEN_IDLE_MS,
+  POLL_PRE_BG_MS,
+  collectLiveTeams,
+  computePollDelayMs,
+  detectScoreNotifications,
+  parseEspnScoreboard,
+  scoreboardUrl,
+  selectActiveLiveCardGames,
+  sortGames,
+} from "../plugins/live-sports-scores/src/espn";
+import {
+  DEFAULT_PREFS,
+  sanitizePrefs,
+  teamKey,
+} from "../plugins/live-sports-scores/src/leagues";
+import type { GameSummary, SportsPrefs } from "../plugins/live-sports-scores/src/leagues";
+
+const SAMPLE_NBA_JSON = JSON.stringify({
+  events: [
+    {
+      id: "4017001",
+      date: "2026-12-21T23:00:00Z",
+      shortName: "DEN @ LAL",
+      links: [{ href: "https://www.espn.com/nba/game/_/gameId/4017001" }],
+      competitions: [
+        {
+          status: {
+            type: { state: "in", shortDetail: "Q4 2:14", description: "In Progress" },
+          },
+          broadcasts: [{ names: ["ESPN"] }],
+          competitors: [
+            {
+              homeAway: "home",
+              score: "108",
+              winner: false,
+              team: { abbreviation: "LAL", shortDisplayName: "Lakers" },
+              records: [{ summary: "20-8" }],
+            },
+            {
+              homeAway: "away",
+              score: "104",
+              winner: false,
+              team: { abbreviation: "DEN", shortDisplayName: "Nuggets" },
+              records: [{ summary: "19-9" }],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "4017002",
+      date: "2026-12-22T01:00:00Z",
+      shortName: "BOS @ NY",
+      competitions: [
+        {
+          status: {
+            type: { state: "pre", shortDetail: "12/21 - 8:00 PM EST" },
+          },
+          competitors: [
+            {
+              homeAway: "home",
+              score: "0",
+              team: { abbreviation: "NY", shortDisplayName: "Knicks" },
+            },
+            {
+              homeAway: "away",
+              score: "0",
+              team: { abbreviation: "BOS", shortDisplayName: "Celtics" },
+            },
+          ],
+        },
+      ],
+    },
+  ],
+});
+
+const SAMPLE_F1_JSON = JSON.stringify({
+  events: [
+    {
+      id: "600057451",
+      date: "2026-12-21T13:00:00Z",
+      shortName: "Abu Dhabi GP",
+      links: [{ href: "https://www.espn.com/f1/race/_/id/600057451" }],
+      competitions: [
+        {
+          status: { type: { state: "post", shortDetail: "Final" } },
+          competitors: [
+            { athlete: { shortName: "M. Verstappen" } },
+            { athlete: { shortName: "C. Leclerc" } },
+            { athlete: { shortName: "L. Hamilton" } },
+          ],
+        },
+      ],
+    },
+  ],
+});
+
+describe("live-sports-scores ESPN parser & helpers", () => {
+  test("parses team sport scoreboard with live clock, records, broadcast, and URL", () => {
+    const games = parseEspnScoreboard("nba", SAMPLE_NBA_JSON);
+    expect(games).toHaveLength(2);
+    const live = games[0];
+    expect(live.id).toBe("nba:4017001");
+    expect(live.phase).toBe("live");
+    expect(live.statusText).toBe("Q4 2:14");
+    expect(live.broadcast).toBe("ESPN");
+    expect(live.away).toEqual({
+      abbr: "DEN",
+      name: "Nuggets",
+      score: "104",
+      record: "19-9",
+      winner: false,
+    });
+    expect(live.home).toEqual({
+      abbr: "LAL",
+      name: "Lakers",
+      score: "108",
+      record: "20-8",
+      winner: false,
+    });
+    expect(live.url).toBe("https://www.espn.com/nba/game/_/gameId/4017001");
+  });
+
+  test("parses event-based sports like F1 cleanly", () => {
+    const games = parseEspnScoreboard("f1", SAMPLE_F1_JSON);
+    expect(games).toHaveLength(1);
+    expect(games[0].kind).toBe("event");
+    expect(games[0].phase).toBe("post");
+    expect(games[0].eventLines).toEqual([
+      "1. M. Verstappen",
+      "2. C. Leclerc",
+      "3. L. Hamilton",
+    ]);
+  });
+
+  test("handles malformed JSON gracefully", () => {
+    expect(parseEspnScoreboard("nfl", "{broken")).toEqual([]);
+    expect(scoreboardUrl("epl")).toBe(
+      "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard",
+    );
+  });
+
+  test("sorts Live before Upcoming before Final and promotes pinned & favorite games", () => {
+    const mk = (
+      id: string,
+      phase: GameSummary["phase"],
+      away: string,
+      home: string,
+    ): GameSummary => ({
+      id,
+      league: "nba",
+      leagueLabel: "NBA",
+      kind: "team",
+      phase,
+      statusText: phase,
+      shortName: `${away} @ ${home}`,
+      away: { abbr: away, name: away, score: "10", record: "", winner: false },
+      home: { abbr: home, name: home, score: "12", record: "", winner: false },
+      eventLines: [],
+      broadcast: null,
+      url: null,
+      startTimeMs: 1000,
+    });
+
+    const sorted = sortGames(
+      [
+        mk("final-1", "post", "PHI", "CHA"),
+        mk("live-plain", "live", "SAC", "ORL"),
+        mk("live-fav", "live", "DEN", "MIA"),
+        mk("live-pin", "live", "BOS", "NY"),
+        mk("pre-1", "pre", "GS", "PHX"),
+      ],
+      [teamKey("nba", "DEN")],
+      ["live-pin"],
+    );
+
+    expect(sorted.map((g) => g.id)).toEqual([
+      "live-pin",
+      "live-fav",
+      "live-plain",
+      "pre-1",
+      "final-1",
+    ]);
+  });
+
+  test("selectActiveLiveCardGames honors manual pins and auto-pinned live favorites", () => {
+    const games = parseEspnScoreboard("nba", SAMPLE_NBA_JSON);
+    const prefs: SportsPrefs = {
+      ...DEFAULT_PREFS,
+      onboarded: true,
+      favoriteTeams: [teamKey("nba", "DEN")],
+      pinnedGameIds: ["nba:4017002"],
+      autoPinFavorites: true,
+    };
+    const active = selectActiveLiveCardGames(games, prefs);
+    expect(active.map((g) => g.id)).toEqual(["nba:4017001", "nba:4017002"]);
+
+    const manualOnly = selectActiveLiveCardGames(games, {
+      ...prefs,
+      autoPinFavorites: false,
+    });
+    expect(manualOnly.map((g) => g.id)).toEqual(["nba:4017002"]);
+  });
+
+  test("computes adaptive polling intervals based on live games and visibility", () => {
+    const games = parseEspnScoreboard("nba", SAMPLE_NBA_JSON);
+    expect(computePollDelayMs(games, true, false)).toBe(POLL_LIVE_MS);
+    expect(computePollDelayMs(games, false, true)).toBe(POLL_LIVE_MS);
+    expect(computePollDelayMs([games[1]], true, false)).toBe(POLL_OPEN_IDLE_MS);
+    expect(computePollDelayMs([games[1]], false, false)).toBe(POLL_PRE_BG_MS);
+    const f1 = parseEspnScoreboard("f1", SAMPLE_F1_JSON);
+    expect(computePollDelayMs(f1, false, false)).toBe(POLL_IDLE_BG_MS);
+  });
+
+  test("detects favorite-team kickoff and final transitions without duplicate noise", () => {
+    const pre = parseEspnScoreboard("nba", SAMPLE_NBA_JSON)[1];
+    const live: GameSummary = { ...pre, phase: "live", statusText: "Q1 11:40" };
+    const post: GameSummary = {
+      ...live,
+      phase: "post",
+      statusText: "Final",
+      away: live.away ? { ...live.away, score: "112" } : null,
+      home: live.home ? { ...live.home, score: "105" } : null,
+    };
+
+    const kickoff = detectScoreNotifications([pre], [live], [teamKey("nba", "BOS")]);
+    expect(kickoff).toHaveLength(1);
+    expect(kickoff[0].title).toBe("NBA Live Now");
+
+    const samePhase = detectScoreNotifications([live], [live], [teamKey("nba", "BOS")]);
+    expect(samePhase).toEqual([]);
+
+    const finalAlert = detectScoreNotifications([live], [post], [teamKey("nba", "BOS")]);
+    expect(finalAlert).toHaveLength(1);
+    expect(finalAlert[0].title).toBe("NBA Final");
+    expect(finalAlert[0].body).toContain("112");
+  });
+
+  test("sanitizes onboarding preferences and collects unique live teams", () => {
+    const clean = sanitizePrefs({
+      onboarded: true,
+      placement: "dock",
+      footerCorner: "far-right",
+      leagues: ["nba", "invalid-league", "nba", "f1"],
+      favoriteTeams: ["nba:DEN", 123],
+      pinnedGameIds: ["nba:4017001"],
+      autoPinFavorites: false,
+      notifyFavorites: true,
+    });
+    expect(clean.onboarded).toBe(true);
+    expect(clean.placement).toBe("dock");
+    expect(clean.footerCorner).toBe("far-right");
+    expect(clean.leagues).toEqual(["nba", "f1"]);
+    expect(clean.favoriteTeams).toEqual(["nba:DEN"]);
+    expect(clean.autoPinFavorites).toBe(false);
+    expect(clean.notifyFavorites).toBe(true);
+
+    const teams = collectLiveTeams(parseEspnScoreboard("nba", SAMPLE_NBA_JSON));
+    expect(teams.map((t) => t.abbr)).toEqual(["DEN", "LAL", "BOS", "NY"]);
+  });
+});

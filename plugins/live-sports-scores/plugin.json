@@ -1,0 +1,43 @@
+{
+  "manifest": 3,
+  "id": "live-sports-scores",
+  "name": "Live Sports Scores",
+  "version": "1.0.0",
+  "description": "Facet-style live sports scores in your sidebar with a guided first-run onboarding wizard for placement, leagues, favorite teams, and live alerts.",
+  "capabilities": {
+    "net": true,
+    "chrome": true,
+    "storage": true,
+    "browser": true,
+    "shortcuts": true
+  },
+  "contributes": {
+    "slots": [
+      {
+        "slot": "sidebar.layout",
+        "mode": "append",
+        "view": "src/footer.tsx"
+      }
+    ],
+    "commands": [
+      {
+        "id": "live-sports-scores.toggle",
+        "title": "Live Sports: Toggle Scoreboard"
+      },
+      {
+        "id": "live-sports-scores.refresh",
+        "title": "Live Sports: Refresh Scores"
+      },
+      {
+        "id": "live-sports-scores.setup",
+        "title": "Live Sports: Setup & Preferences"
+      }
+    ],
+    "shortcuts": [
+      {
+        "command": "live-sports-scores.toggle",
+        "keys": "mod-alt-s"
+      }
+    ]
+  }
+}

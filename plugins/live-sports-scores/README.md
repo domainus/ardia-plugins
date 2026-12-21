@@ -1,0 +1,28 @@
+# Live Sports Scores (`v1.0.0`)
+
+Facet-style live sports scores in Ardia Browser's sidebar with a guided first-run onboarding wizard, dynamic placement switching, multi-league coverage, and zero API keys required.
+
+## First-Run Onboarding Flow
+
+The first time you enable **Live Sports Scores**, a 3-step setup card opens automatically above your sidebar footer:
+
+1. **Placement & Footer Slot:**
+   - **Live Card + Icon *(Facet-style)*** — Dynamically mounts a compact Live Activity card in `sidebar.footer` whenever pinned or live favorite games are active, and unregisters it (`0px` height) when idle.
+   - **Icon + Popover Only** — Adds only a native `28×28` `sportscourt` icon button with a subtle live dot; click anytime for the scrollable scoreboard popover.
+   - **Right Dock + Icon** — Dynamically mounts a full-height scoreboard dock on the right edge (`registerDock`) beside your active page.
+   - Choose whether the footer icon sits **Beside Sync** (`right-[32px]`) or **Far Right** (`right-[0px]`).
+2. **Leagues:** Multi-select across **NFL, NBA, NHL, MLB, Premier League (EPL), Champions League (UCL), MLS, NCAAF, NCAAB, UFC, and Formula 1**.
+3. **Favorite Teams & Alerts:** Star favorite teams per league, toggle **Auto-pin live favorite games to sidebar card**, and optionally enable **Kickoff & Final** notifications.
+
+Re-open onboarding anytime via the **gear icon** in the scoreboard header or **Command Bar → `Live Sports: Setup & Preferences`**.
+
+## Everyday Controls
+
+- **Shortcut:** `Mod+Alt+S` (`Cmd+Opt+S` on macOS, `Ctrl+Alt+S` on Linux) toggles the scoreboard.
+- **Pin any game:** Click the pin icon on any matchup to keep it in your Facet-style sidebar Live Activity card (cycle multiple pinned games with `›`).
+- **Open Gamecast:** Click any matchup or the external-link icon to open its ESPN Gamecast / box score in a new tab.
+- **Adaptive polling:** Refreshes every **25s** while a live game is visible/pinned, **60s** when the scoreboard is open without live games, **5 min** when games are upcoming in the background, and **15 min** when idle.
+
+## Data Source & Privacy
+
+Reads public JSON scoreboards directly from `https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/scoreboard` — no account, no API key, and preferences are stored locally in `ardia/storage`.

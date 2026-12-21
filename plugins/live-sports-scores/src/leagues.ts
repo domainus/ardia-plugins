@@ -1,0 +1,257 @@
+export type LeagueId =
+  | "nfl"
+  | "nba"
+  | "nhl"
+  | "mlb"
+  | "epl"
+  | "ucl"
+  | "mls"
+  | "cfb"
+  | "cbb"
+  | "ufc"
+  | "f1";
+
+export type PlacementMode = "live-card" | "icon-only" | "dock";
+export type FooterCorner = "beside-sync" | "far-right";
+export type GamePhase = "live" | "pre" | "post";
+
+export interface LeagueConfig {
+  id: LeagueId;
+  label: string;
+  fullName: string;
+  espnPath: string;
+  kind: "team" | "event";
+}
+
+export interface TeamOption {
+  league: LeagueId;
+  abbr: string;
+  name: string;
+}
+
+export interface TeamSide {
+  abbr: string;
+  name: string;
+  score: string;
+  record: string;
+  winner: boolean;
+}
+
+export interface GameSummary {
+  id: string;
+  league: LeagueId;
+  leagueLabel: string;
+  kind: "team" | "event";
+  phase: GamePhase;
+  statusText: string;
+  shortName: string;
+  away: TeamSide | null;
+  home: TeamSide | null;
+  eventLines: string[];
+  broadcast: string | null;
+  url: string | null;
+  startTimeMs: number;
+}
+
+export interface SportsPrefs {
+  onboarded: boolean;
+  placement: PlacementMode;
+  footerCorner: FooterCorner;
+  leagues: LeagueId[];
+  favoriteTeams: string[];
+  pinnedGameIds: string[];
+  autoPinFavorites: boolean;
+  notifyFavorites: boolean;
+}
+
+export const LEAGUES: readonly LeagueConfig[] = [
+  { id: "nfl", label: "NFL", fullName: "NFL Football", espnPath: "football/nfl", kind: "team" },
+  { id: "nba", label: "NBA", fullName: "NBA Basketball", espnPath: "basketball/nba", kind: "team" },
+  { id: "nhl", label: "NHL", fullName: "NHL Hockey", espnPath: "hockey/nhl", kind: "team" },
+  { id: "mlb", label: "MLB", fullName: "MLB Baseball", espnPath: "baseball/mlb", kind: "team" },
+  { id: "epl", label: "EPL", fullName: "Premier League", espnPath: "soccer/eng.1", kind: "team" },
+  { id: "ucl", label: "UCL", fullName: "Champions League", espnPath: "soccer/uefa.champions", kind: "team" },
+  { id: "mls", label: "MLS", fullName: "MLS Soccer", espnPath: "soccer/usa.1", kind: "team" },
+  { id: "cfb", label: "NCAAF", fullName: "College Football", espnPath: "football/college-football", kind: "team" },
+  { id: "cbb", label: "NCAAB", fullName: "College Basketball", espnPath: "basketball/mens-college-basketball", kind: "team" },
+  { id: "ufc", label: "UFC", fullName: "UFC / MMA", espnPath: "mma/ufc", kind: "event" },
+  { id: "f1", label: "F1", fullName: "Formula 1", espnPath: "racing/f1", kind: "event" },
+];
+
+export const LEAGUE_BY_ID: Record<LeagueId, LeagueConfig> = Object.fromEntries(
+  LEAGUES.map((league) => [league.id, league]),
+) as Record<LeagueId, LeagueConfig>;
+
+export const DEFAULT_PREFS: SportsPrefs = {
+  onboarded: false,
+  placement: "live-card",
+  footerCorner: "beside-sync",
+  leagues: ["nfl", "nba", "nhl"],
+  favoriteTeams: [],
+  pinnedGameIds: [],
+  autoPinFavorites: true,
+  notifyFavorites: false,
+};
+
+export const POPULAR_TEAMS: Partial<Record<LeagueId, Array<{ abbr: string; name: string }>>> = {
+  nfl: [
+    { abbr: "KC", name: "Chiefs" },
+    { abbr: "PHI", name: "Eagles" },
+    { abbr: "BUF", name: "Bills" },
+    { abbr: "SF", name: "49ers" },
+    { abbr: "BAL", name: "Ravens" },
+    { abbr: "DET", name: "Lions" },
+    { abbr: "DAL", name: "Cowboys" },
+    { abbr: "GB", name: "Packers" },
+    { abbr: "DEN", name: "Broncos" },
+    { abbr: "SEA", name: "Seahawks" },
+    { abbr: "LAR", name: "Rams" },
+    { abbr: "MIN", name: "Vikings" },
+    { abbr: "CIN", name: "Bengals" },
+    { abbr: "PIT", name: "Steelers" },
+    { abbr: "NE", name: "Patriots" },
+    { abbr: "NYG", name: "Giants" },
+  ],
+  nba: [
+    { abbr: "LAL", name: "Lakers" },
+    { abbr: "BOS", name: "Celtics" },
+    { abbr: "GS", name: "Warriors" },
+    { abbr: "DEN", name: "Nuggets" },
+    { abbr: "NY", name: "Knicks" },
+    { abbr: "OKC", name: "Thunder" },
+    { abbr: "MIL", name: "Bucks" },
+    { abbr: "DAL", name: "Mavericks" },
+    { abbr: "CLE", name: "Cavaliers" },
+    { abbr: "MIA", name: "Heat" },
+    { abbr: "PHX", name: "Suns" },
+    { abbr: "MIN", name: "Timberwolves" },
+    { abbr: "PHI", name: "76ers" },
+    { abbr: "HOU", name: "Rockets" },
+    { abbr: "SA", name: "Spurs" },
+    { abbr: "LAC", name: "Clippers" },
+  ],
+  nhl: [
+    { abbr: "COL", name: "Avalanche" },
+    { abbr: "EDM", name: "Oilers" },
+    { abbr: "FLA", name: "Panthers" },
+    { abbr: "NYR", name: "Rangers" },
+    { abbr: "TOR", name: "Maple Leafs" },
+    { abbr: "BOS", name: "Bruins" },
+    { abbr: "DAL", name: "Stars" },
+    { abbr: "VGK", name: "Golden Knights" },
+    { abbr: "CAR", name: "Hurricanes" },
+    { abbr: "WPG", name: "Jets" },
+    { abbr: "VAN", name: "Canucks" },
+    { abbr: "MTL", name: "Canadiens" },
+  ],
+  mlb: [
+    { abbr: "LAD", name: "Dodgers" },
+    { abbr: "NYY", name: "Yankees" },
+    { abbr: "NYM", name: "Mets" },
+    { abbr: "BOS", name: "Red Sox" },
+    { abbr: "CHC", name: "Cubs" },
+    { abbr: "ATL", name: "Braves" },
+    { abbr: "PHI", name: "Phillies" },
+    { abbr: "HOU", name: "Astros" },
+    { abbr: "SD", name: "Padres" },
+    { abbr: "SF", name: "Giants" },
+    { abbr: "COL", name: "Rockies" },
+    { abbr: "SEA", name: "Mariners" },
+  ],
+  epl: [
+    { abbr: "ARS", name: "Arsenal" },
+    { abbr: "LIV", name: "Liverpool" },
+    { abbr: "MCI", name: "Man City" },
+    { abbr: "CHE", name: "Chelsea" },
+    { abbr: "MUN", name: "Man United" },
+    { abbr: "TOT", name: "Tottenham" },
+    { abbr: "NEW", name: "Newcastle" },
+    { abbr: "AVL", name: "Aston Villa" },
+  ],
+  ucl: [
+    { abbr: "RMA", name: "Real Madrid" },
+    { abbr: "BAR", name: "Barcelona" },
+    { abbr: "BAY", name: "Bayern" },
+    { abbr: "PSG", name: "PSG" },
+    { abbr: "INT", name: "Inter" },
+    { abbr: "ARS", name: "Arsenal" },
+    { abbr: "LIV", name: "Liverpool" },
+    { abbr: "MCI", name: "Man City" },
+  ],
+  mls: [
+    { abbr: "MIA", name: "Inter Miami" },
+    { abbr: "LAFC", name: "LAFC" },
+    { abbr: "LA", name: "LA Galaxy" },
+    { abbr: "SEA", name: "Sounders" },
+    { abbr: "CLB", name: "Crew" },
+    { abbr: "COL", name: "Rapids" },
+    { abbr: "ATL", name: "Atlanta Utd" },
+    { abbr: "NYC", name: "NYCFC" },
+  ],
+  cfb: [
+    { abbr: "OSU", name: "Ohio State" },
+    { abbr: "UGA", name: "Georgia" },
+    { abbr: "TEX", name: "Texas" },
+    { abbr: "ORE", name: "Oregon" },
+    { abbr: "ALA", name: "Alabama" },
+    { abbr: "MICH", name: "Michigan" },
+    { abbr: "ND", name: "Notre Dame" },
+    { abbr: "COLO", name: "Colorado" },
+  ],
+  cbb: [
+    { abbr: "DUKE", name: "Duke" },
+    { abbr: "KU", name: "Kansas" },
+    { abbr: "UNC", name: "North Carolina" },
+    { abbr: "CONN", name: "UConn" },
+    { abbr: "HOU", name: "Houston" },
+    { abbr: "GONZ", name: "Gonzaga" },
+    { abbr: "UK", name: "Kentucky" },
+    { abbr: "PUR", name: "Purdue" },
+  ],
+};
+
+export function teamKey(league: LeagueId, abbr: string): string {
+  return `${league}:${abbr.toUpperCase()}`;
+}
+
+export function isValidLeagueId(value: unknown): value is LeagueId {
+  return typeof value === "string" && value in LEAGUE_BY_ID;
+}
+
+function parsePlacement(val: unknown): PlacementMode {
+  if (val === "live-card" || val === "icon-only" || val === "dock") return val;
+  return DEFAULT_PREFS.placement;
+}
+
+function parseFooterCorner(val: unknown): FooterCorner {
+  if (val === "beside-sync" || val === "far-right") return val;
+  return DEFAULT_PREFS.footerCorner;
+}
+
+function parseStringList(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  return val.filter((item): item is string => typeof item === "string");
+}
+
+function parseBoolOrDefault(val: unknown, fallback: boolean): boolean {
+  return typeof val === "boolean" ? val : fallback;
+}
+
+export function sanitizePrefs(raw: unknown): SportsPrefs {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_PREFS };
+  const obj = raw as Record<string, unknown>;
+  const leagues = Array.isArray(obj.leagues)
+    ? Array.from(new Set(obj.leagues.filter(isValidLeagueId)))
+    : [];
+
+  return {
+    onboarded: Boolean(obj.onboarded),
+    placement: parsePlacement(obj.placement),
+    footerCorner: parseFooterCorner(obj.footerCorner),
+    leagues: leagues.length > 0 ? leagues : [...DEFAULT_PREFS.leagues],
+    favoriteTeams: parseStringList(obj.favoriteTeams),
+    pinnedGameIds: parseStringList(obj.pinnedGameIds),
+    autoPinFavorites: parseBoolOrDefault(obj.autoPinFavorites, DEFAULT_PREFS.autoPinFavorites),
+    notifyFavorites: parseBoolOrDefault(obj.notifyFavorites, DEFAULT_PREFS.notifyFavorites),
+  };
+}

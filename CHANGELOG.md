@@ -2,6 +2,13 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.3.0] - 2026-12-21
+### Added
+- **`live-sports-scores` (`v1.0.0`):**
+  - **Guided 3-step first-run onboarding wizard** that opens automatically when enabled to configure placement (**Live Card + Icon** Facet-style, **Icon + Popover Only**, or **Right Dock + Icon**), footer icon slot (`Beside Sync` or `Far Right`), enabled leagues, favorite teams, auto-pinning, and kickoff/final notifications.
+  - **Facet-style Live Activity sidebar card** dynamically mounted in `sidebar.footer` only when pinned or favorite live games are active (auto-unregisters to `0px` when idle).
+  - **11 leagues out of the box** via ESPN's public scoreboard JSON API with zero API keys (NFL, NBA, NHL, MLB, EPL, UCL, MLS, NCAAF, NCAAB, UFC, F1), adaptive polling, pin-to-sidebar controls, and click-to-open Gamecast tabs.
+
 ## [v1.2.0] - 2026-12-21
 ### Added
 - **`tidy-downloads` (`v1.4.0`):**

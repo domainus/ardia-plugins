@@ -101,6 +101,23 @@ declare module "ardia/chrome" {
   export interface EventStream<T> {
     on(handler: (event: T) => void): () => void;
   }
+  export interface RegisterSlotOptions {
+    slot: string;
+    key?: string;
+    mode?: "prepend" | "append" | "wrap" | "replace";
+    view: string;
+    export?: string;
+    props?: unknown;
+    priority?: number;
+  }
+  export interface RegisterDockOptions {
+    id: string;
+    title: string;
+    edge: "left" | "right" | "top" | "bottom";
+    view: string;
+    export?: string;
+    props?: unknown;
+  }
   export const command: EventStream<{ command: string }>;
   export function notify(title: string, body: string): Promise<void>;
   export function actions(): string[];
@@ -109,6 +126,9 @@ declare module "ardia/chrome" {
     commandId: string | null,
     mode?: "observe" | "replace",
   ): Promise<boolean>;
+  export function registerSlot(options: RegisterSlotOptions): Promise<unknown>;
+  export function registerDock(options: RegisterDockOptions): Promise<unknown>;
+  export function unregister(handle: unknown): Promise<void>;
 }
 
 declare module "ardia/shortcuts" {
@@ -147,6 +167,9 @@ declare module "ardia/process" {
 }
 
 declare namespace JSX {
+  interface IntrinsicAttributes {
+    key?: string | number;
+  }
   interface IntrinsicElements {
     div: {
       class?: string;
