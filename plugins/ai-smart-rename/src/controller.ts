@@ -30,16 +30,21 @@ const LLM_URL_KEY = "llmUrl";
 const LLM_MODEL_KEY = "llmModel";
 const LLM_API_KEY = "llmApiKey";
 const HISTORY_KEY = "renameHistory";
+const ICON_SLOT_KEY = "iconSlot";
 
 const MAX_HISTORY = 30;
 const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 const LLM_CONCURRENCY = 2;
+
+export type IconSlotPosition = "third" | "second" | "hidden";
 
 export type PanelSnapshot = {
   folders: FolderTarget[];
   pinnedTabs: SiteTab[];
   openTabs: SiteTab[];
   languageMode: LanguageMode;
+  iconSlot: IconSlotPosition;
+  panelOpen: boolean;
   busyId: string | null;
   batchBusy: boolean;
   lastMessage: string | null;
@@ -97,6 +102,8 @@ let panelState: PanelSnapshot = {
   pinnedTabs: [],
   openTabs: [],
   languageMode: "original",
+  iconSlot: "third",
+  panelOpen: false,
   busyId: null,
   batchBusy: false,
   lastMessage: null,
@@ -150,6 +157,30 @@ async function readBool(key: string, fallback = true): Promise<boolean> {
 
 async function getLanguageMode(): Promise<LanguageMode> {
   return (await get(LANGUAGE_MODE_KEY)) === "english" ? "english" : "original";
+}
+
+async function getIconSlot(): Promise<IconSlotPosition> {
+  const raw = await get(ICON_SLOT_KEY);
+  if (raw === "second" || raw === "hidden") return raw;
+  return "third";
+}
+
+export async function loadIconSlotState(): Promise<void> {
+  patchPanel({ iconSlot: await getIconSlot() });
+}
+
+export async function cycleIconSlot(): Promise<void> {
+  const cur = await getIconSlot();
+  const next: IconSlotPosition = cur === "third" ? "second" : cur === "second" ? "hidden" : "third";
+  await set(ICON_SLOT_KEY, next);
+  patchPanel({ iconSlot: next });
+  const label =
+    next === "third"
+      ? "Footer icon: Slot 3 (clear of Sync & Sports)"
+      : next === "second"
+        ? "Footer icon: Slot 2 (beside Sync)"
+        : "Footer icon: Hidden (use ⌘⌥N or Command Bar)";
+  await notify("AI Smart Rename", label);
 }
 
 async function loadLlmConfig(): Promise<LlmConfig> {
@@ -363,10 +394,11 @@ function toFolderTargets(
 export async function refreshPanelData(lastMessage?: string | null): Promise<void> {
   const current = activeTab() as unknown as SiteTab | null;
   const allTabs = listTabs() as unknown as SiteTab[];
-  const [groups, tileFolders, languageMode, history] = await Promise.all([
+  const [groups, tileFolders, languageMode, iconSlot, history] = await Promise.all([
     fetchTabGroups(),
     fetchTileFolders(),
     getLanguageMode(),
+    getIconSlot(),
     readHistory(),
   ]);
 
@@ -381,6 +413,7 @@ export async function refreshPanelData(lastMessage?: string | null): Promise<voi
     pinnedTabs,
     openTabs,
     languageMode,
+    iconSlot,
     canUndo: history.length > 0,
     ...(lastMessage !== undefined ? { lastMessage } : {}),
   });
@@ -395,12 +428,14 @@ export async function openPanel(): Promise<void> {
     edge: "right",
     view: "src/panel.tsx",
   });
+  patchPanel({ panelOpen: true });
 }
 
 export async function closePanel(): Promise<void> {
   if (dockHandle === null) return;
   const handle = dockHandle;
   dockHandle = null;
+  patchPanel({ panelOpen: false });
   try {
     await unregister(handle);
   } catch {}

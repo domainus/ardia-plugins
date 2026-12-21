@@ -2,6 +2,11 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.10.0] - 2026-12-21
+### Added
+- **`ai-smart-rename` (`v1.4.0`):**
+  - Added a one-click native-styled **`✦` (`sparkles`) icon** in the bottom-right sidebar footer (`sidebar.layout`, default Slot 3 at `right-[64px]` clear of Mutagen Sync & Live Sports, with `Cycle Footer Icon Position` command) to open/close the AI Smart Rename Side Panel with the mouse — no keybinds or Command Bar needed.
+
 ## [v1.9.1] - 2026-12-21
 ### Fixed
 - **`ai-smart-rename` (`v1.3.1`):**

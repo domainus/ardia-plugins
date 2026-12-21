@@ -5,6 +5,7 @@ import {
   LLM_ENABLED_KEY,
   cleanAllFolders,
   cleanAllPinnedSites,
+  cycleIconSlot,
   ensureTabEvents,
   renameFolderById,
   renameTabById,
@@ -19,6 +20,7 @@ ensureTabEvents();
 
 const COMMAND_HANDLERS: Record<string, () => Promise<void>> = {
   "ai-smart-rename.panel": togglePanel,
+  "ai-smart-rename.cycle-icon": cycleIconSlot,
   "ai-smart-rename.tab": () => runExclusive(() => renameTabById()),
   "ai-smart-rename.folder": () => runExclusive(() => renameFolderById()),
   "ai-smart-rename.clean-folders": () => runExclusive(() => cleanAllFolders()),

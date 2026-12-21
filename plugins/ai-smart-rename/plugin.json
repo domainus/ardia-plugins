@@ -2,8 +2,8 @@
   "manifest": 3,
   "id": "ai-smart-rename",
   "name": "AI Smart Rename",
-  "version": "1.3.1",
-  "description": "Intelligently renames tabs, pinned sites, tab groups, and pinned folders using your local tiny LLM (Qwen3.5-2B) + page content context, with a toggleable right-side Rename Panel, shortcuts, English/original language mode, and 30-step undo.",
+  "version": "1.4.0",
+  "description": "Intelligently renames tabs, pinned sites, tab groups, and pinned folders using your local tiny LLM (Qwen3.5-2B) + page content context, with a one-click sidebar footer sparkle icon, right-side AI Rename Panel, shortcuts, English/original language mode, and 30-step undo.",
   "main": "src/main.ts",
   "capabilities": {
     "tabs": true,
@@ -15,10 +15,21 @@
     "storage": true
   },
   "contributes": {
+    "slots": [
+      {
+        "slot": "sidebar.layout",
+        "mode": "append",
+        "view": "src/footer.tsx"
+      }
+    ],
     "commands": [
       {
         "id": "ai-smart-rename.panel",
         "title": "AI Smart Rename: Toggle Rename Panel"
+      },
+      {
+        "id": "ai-smart-rename.cycle-icon",
+        "title": "AI Smart Rename: Cycle Footer Icon Position"
       },
       {
         "id": "ai-smart-rename.tab",
