@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  buildArdiaBinCandidates,
   buildFolderRenamePayload,
   buildSiteRenamePayload,
   extractSnapshotSnippet,
@@ -7,6 +8,7 @@ import {
   extractWorkspaceFolders,
   isGenericFolderName,
   isMessySiteTitle,
+  parseCliApplyReply,
   parseRenameResponse,
   sanitizeDisplayName,
   shouldCleanFolder,
@@ -158,5 +160,24 @@ describe("ai-smart-rename", () => {
     expect(shouldCleanFolder(folders[0], "original")).toBe(false);
     expect(shouldCleanFolder(folders[0], "english")).toBe(false);
     expect(shouldCleanFolder(folders[1], "original")).toBe(true);
+  });
+
+  test("builds portable ardia CLI binary candidates and parses CLI apply replies", () => {
+    const bins = buildArdiaBinCandidates("/Users/test", "/Users/test/.config");
+    expect(bins).toContain("ardia");
+    expect(bins).toContain("/Users/test/.local/bin/ardia");
+    expect(bins).toContain("/Users/test/.config/ardia/plugins/cli/bin/ardia");
+
+    const okReply = parseCliApplyReply('{"ok":true,"results":[{"group":"g-1"}]}', "", 0);
+    expect(okReply.ok).toBe(true);
+    expect(okReply.results?.[0]?.group).toBe("g-1");
+
+    const errReply = parseCliApplyReply('{"ok":false,"error":{"message":"group not found"}}', "", 1);
+    expect(errReply.ok).toBe(false);
+    expect(errReply.error).toBe("group not found");
+
+    const stderrReply = parseCliApplyReply("", "Ardia is not running", 2);
+    expect(stderrReply.ok).toBe(false);
+    expect(stderrReply.error).toBe("Ardia is not running");
   });
 });

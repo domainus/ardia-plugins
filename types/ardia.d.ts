@@ -31,8 +31,11 @@ declare module "ardia/widgets" {
 
 declare module "ardia/fs" {
   export interface FsPaths {
-    dataDir: string;
-    configDir?: string;
+    storageDir?: string;
+    pluginDir?: string;
+    homeDir?: string | null;
+    dataDir?: string | null;
+    configDir?: string | null;
     downloadsDir?: string;
   }
   export interface FsStat {

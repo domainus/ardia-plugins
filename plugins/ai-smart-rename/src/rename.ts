@@ -409,3 +409,63 @@ export function suggestHeuristicFolderName(tabs: SiteTab[]): string | null {
     .map(([word]) => titleCase(word));
   return top.length > 0 ? sanitizeDisplayName(top.join(" "), 24) : null;
 }
+
+export type CliApplyReply = {
+  ok: boolean;
+  results?: Array<{ group?: string; tab?: string }>;
+  error?: string;
+};
+
+export function buildArdiaBinCandidates(
+  homeDir?: string | null,
+  configDir?: string | null,
+): string[] {
+  const candidates: string[] = ["ardia"];
+  if (homeDir) {
+    candidates.push(
+      `${homeDir}/.local/bin/ardia`,
+      `${homeDir}/.config/ardia/plugins/cli/bin/ardia`,
+    );
+  }
+  if (configDir) {
+    candidates.push(
+      `${configDir}/ardia/plugins/cli/bin/ardia`,
+      `${configDir}/plugins/cli/bin/ardia`,
+    );
+  }
+  candidates.push("/opt/homebrew/bin/ardia", "/usr/local/bin/ardia");
+  return Array.from(new Set(candidates));
+}
+
+type RawCliReply = {
+  ok?: boolean;
+  results?: Array<{ group?: string; tab?: string }>;
+  error?: { message?: string } | string;
+};
+
+function safeParseCliReply(stdout: string): RawCliReply | null {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed) as RawCliReply;
+  } catch {
+    return null;
+  }
+}
+
+export function parseCliApplyReply(
+  stdout: string,
+  stderr: string,
+  exitCode: number | null,
+): CliApplyReply {
+  const parsed = safeParseCliReply(stdout);
+  if (parsed && parsed.ok !== false && (exitCode === 0 || exitCode === null)) {
+    return { ok: true, results: parsed.results };
+  }
+  const errObj = parsed?.error;
+  const errMsg =
+    typeof errObj === "string"
+      ? errObj
+      : errObj?.message || stderr.trim() || stdout.trim() || `ardia CLI exited with code ${String(exitCode)}`;
+  return { ok: false, error: errMsg };
+}

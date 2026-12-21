@@ -10,6 +10,7 @@ import { call } from "ardia/browser";
 import { fetch } from "ardia/net";
 import { notify } from "ardia/chrome";
 import { get, set } from "ardia/storage";
+import { callArdiaApply } from "./ardia-cli";
 import {
   DEFAULT_LLM_MODEL,
   DEFAULT_LLM_URL,
@@ -307,13 +308,9 @@ async function createClusterGroups(
     icon: c.icon,
   }));
 
-  const reply = (await call("apply", { ops })) as {
-    ok?: boolean;
-    results?: Array<{ group?: string }>;
-    error?: { message?: string };
-  };
-  if (!reply || reply.ok === false) {
-    return { ok: false, createdIds: [], errorMessage: reply?.error?.message };
+  const reply = await callArdiaApply(ops);
+  if (!reply.ok) {
+    return { ok: false, createdIds: [], errorMessage: reply.error };
   }
 
   const createdIds = (reply.results || [])
@@ -375,23 +372,15 @@ export async function runTopicTidy(options: { manual: boolean }): Promise<void> 
 }
 
 async function ungroupIds(groupIds: string[]): Promise<number> {
-  try {
-    const batchReply = (await call("apply", {
-      ops: groupIds.map((group) => ({ op: "group.ungroup", group })),
-    })) as { ok?: boolean };
-    if (batchReply && batchReply.ok !== false) return groupIds.length;
-  } catch {}
+  const batchReply = await callArdiaApply(
+    groupIds.map((group) => ({ op: "group.ungroup", group })),
+  );
+  if (batchReply.ok) return groupIds.length;
 
   const results = await Promise.all(
     groupIds.map(async (group): Promise<number> => {
-      try {
-        const reply = (await call("apply", { ops: [{ op: "group.ungroup", group }] })) as {
-          ok?: boolean;
-        };
-        return reply && reply.ok !== false ? 1 : 0;
-      } catch {
-        return 0;
-      }
+      const reply = await callArdiaApply([{ op: "group.ungroup", group }]);
+      return reply.ok ? 1 : 0;
     }),
   );
   return results.reduce((a, b) => a + b, 0);

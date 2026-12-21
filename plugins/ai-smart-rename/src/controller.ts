@@ -8,6 +8,7 @@ import { call } from "ardia/browser";
 import { fetch } from "ardia/net";
 import { notify, registerDock, unregister } from "ardia/chrome";
 import { get, set } from "ardia/storage";
+import { callArdiaApply, fetchArdiaWorkspace } from "./ardia-cli";
 import {
   DEFAULT_LLM_MODEL,
   DEFAULT_LLM_URL,
@@ -16,6 +17,7 @@ import {
   extractSnapshotSnippet,
   extractWorkspaceFolders,
   hasNonAscii,
+  hostOf,
   isMessySiteTitle,
   parseRenameResponse,
   shouldCleanFolder,
@@ -286,51 +288,18 @@ async function queryLlm(
 
 type ApplyOutcome = { ok: boolean; error?: string };
 
-function formatApplyError(reply: unknown): string {
-  const obj = reply as { error?: { message?: string } | string } | null;
-  if (!obj?.error) return "Ardia rejected the rename operation.";
-  return typeof obj.error === "string"
-    ? obj.error
-    : obj.error.message || "Ardia rejected the rename operation.";
-}
-
 async function applyTabRename(tabId: string, title: string): Promise<ApplyOutcome> {
-  try {
-    const reply = (await call("apply", {
-      ops: [{ op: "tab.rename", tab: tabId, title }],
-    })) as { ok?: boolean; error?: { message?: string } };
-    return reply && reply.ok !== false ? { ok: true } : { ok: false, error: formatApplyError(reply) };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
+  const reply = await callArdiaApply([{ op: "tab.rename", tab: tabId, title }]);
+  return reply.ok ? { ok: true } : { ok: false, error: reply.error };
 }
 
 async function applyGroupRename(
   groupId: string,
   name: string,
-  windowId?: string,
+  _windowId?: string,
 ): Promise<ApplyOutcome> {
-  const attempts: Array<Record<string, unknown>> = [
-    { op: "group.update", group: groupId, name },
-  ];
-  if (windowId) {
-    attempts.push({ op: "group.update", group: groupId, name, window: windowId });
-  }
-
-  let lastError = "Ardia rejected group.update.";
-  for (const op of attempts) {
-    try {
-      const reply = (await call("apply", { ops: [op] })) as {
-        ok?: boolean;
-        error?: { message?: string };
-      };
-      if (reply && reply.ok !== false) return { ok: true };
-      lastError = formatApplyError(reply);
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
-    }
-  }
-  return { ok: false, error: lastError };
+  const reply = await callArdiaApply([{ op: "group.update", group: groupId, name }]);
+  return reply.ok ? { ok: true } : { ok: false, error: reply.error };
 }
 
 async function applyTileFolderRename(
@@ -353,7 +322,8 @@ async function fetchWorkspaceFolders(
   targetWindow?: string,
 ): Promise<FolderTarget[]> {
   try {
-    const ws = await call("workspace", {});
+    const ws = await fetchArdiaWorkspace();
+    if (!ws) return [];
     return extractWorkspaceFolders(ws, allTabs, targetWindow);
   } catch {
     return [];
@@ -378,6 +348,14 @@ async function fetchTileFolders(): Promise<RawTileFolder[]> {
   }
 }
 
+function deriveHostLabel(tabs: SiteTab[]): string {
+  const hosts = new Set(tabs.map((t) => hostOf(t.url)).filter(Boolean));
+  if (hosts.size !== 1) return "";
+  const [host] = Array.from(hosts);
+  const root = host.split(".")[0] || "";
+  return root ? root[0].toUpperCase() + root.slice(1) : "";
+}
+
 function groupTargetsFromRaw(
   groups: RawTabGroup[],
   byId: Map<string, SiteTab>,
@@ -389,13 +367,14 @@ function groupTargetsFromRaw(
     const tabs: SiteTab[] = (g.tabs || []).map((t) => byId.get(t.id) ?? t);
     if (tabs.length === 0) continue;
     const title = (g.title || "").trim();
+    const derived = title ? "" : deriveHostLabel(tabs);
     targets.push({
       kind: "group",
       id: g.id,
       windowId: g.windowId,
       name: title,
-      label: title,
-      autoNamed: false,
+      label: title || derived,
+      autoNamed: !title && Boolean(derived),
       pinned: Boolean(g.pinned),
       tabs,
     });
