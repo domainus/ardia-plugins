@@ -5,6 +5,7 @@ import {
   buildSiteRenamePayload,
   extractHtmlMetadataSnippet,
   extractSnapshotSnippet,
+  extractSnapshotTitle,
   extractTargetId,
   extractWorkspaceFolders,
   isGenericFolderName,
@@ -197,5 +198,11 @@ describe("ai-smart-rename", () => {
     expect(isPublicHttpUrl("http://127.0.0.1:18434/health")).toBe(false);
     expect(isPublicHttpUrl("http://100.64.1.10/ui")).toBe(false);
     expect(isPublicHttpUrl("https://nas.netbird.selfhosted/")).toBe(false);
+
+    const loginHtml = `<!doctype html><html><head><title>ログイン｜電子書籍ストア</title></head><body><h1>ログイン</h1></body></html>`;
+    expect(extractHtmlMetadataSnippet(loginHtml, 320)).toBe("");
+    expect(extractSnapshotTitle({ title: "  巨乳エルフ母娘催眠 - BOOK WALKER  " })).toBe(
+      "巨乳エルフ母娘催眠 - BOOK WALKER",
+    );
   });
 });

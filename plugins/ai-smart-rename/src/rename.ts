@@ -47,9 +47,12 @@ const CHROME_NOISE_RE =
 
 const SKIP_ROLES = new Set([
   "button", "checkbox", "radio", "textbox", "searchbox", "combobox", "listbox",
-  "menuitem", "menubar", "navigation", "banner", "contentinfo", "scrollbar",
-  "slider", "switch", "tab", "tablist", "toolbar", "img", "image",
+  "option", "menuitem", "menubar", "navigation", "banner", "contentinfo",
+  "scrollbar", "slider", "switch", "tab", "tablist", "toolbar", "img", "image",
 ]);
+
+const LOGIN_OR_ERROR_RE =
+  /^(ログイン|sign\s*in|log\s*in|login|access denied|403 forbidden|404 not found|just a moment|verify you are human|age verification)/i;
 
 const HEADING_ROLES = new Set(["heading", "h1", "h2", "h3"]);
 const TEXT_ROLES = new Set([
@@ -207,19 +210,27 @@ function matchMetaContent(head: string, key: string): string {
   return m ? decodeHtmlEntities(m[1]) : "";
 }
 
+export function extractSnapshotTitle(snapshot: unknown): string {
+  if (!snapshot || typeof snapshot !== "object") return "";
+  const title = (snapshot as { title?: unknown }).title;
+  return typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
+}
+
 export function extractHtmlMetadataSnippet(html: string, maxChars = 320): string {
   if (!html || typeof html !== "string") return "";
   const slice = html.slice(0, 80_000);
   const h1Match = /<h1[^>]*>([\s\S]{3,300}?)<\/h1>/i.exec(slice);
   const titleMatch = /<title[^>]*>([\s\S]{3,240}?)<\/title>/i.exec(slice);
+  const rawTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]) : "";
+  if (rawTitle && LOGIN_OR_ERROR_RE.test(rawTitle)) return "";
 
   const candidates = [
     matchMetaContent(slice, "og:title"),
     h1Match ? decodeHtmlEntities(h1Match[1]) : "",
     matchMetaContent(slice, "og:description"),
     matchMetaContent(slice, "description"),
-    titleMatch ? decodeHtmlEntities(titleMatch[1]) : "",
-  ].filter((c) => c.length >= 4 && !CHROME_NOISE_RE.test(c));
+    rawTitle,
+  ].filter((c) => c.length >= 4 && !CHROME_NOISE_RE.test(c) && !LOGIN_OR_ERROR_RE.test(c));
 
   const unique: string[] = [];
   const seen = new Set<string>();
@@ -232,19 +243,25 @@ export function extractHtmlMetadataSnippet(html: string, maxChars = 320): string
   return joinChunksWithinBudget(unique, maxChars);
 }
 
-function buildRenameResponseFormat(mode: LanguageMode, maxLen: number): Record<string, unknown> {
+function buildRenameResponseFormat(
+  mode: LanguageMode,
+  maxLen: number,
+  includeSubject = false,
+): Record<string, unknown> {
   if (mode !== "english") return { type: "json_object" };
+  const nameField = { type: "string", pattern: `^[A-Za-z0-9 &:+/().'-]{2,${maxLen}}$` };
+  const properties = includeSubject
+    ? { subject: { type: "string" }, name: nameField }
+    : { name: nameField };
   return {
     type: "json_schema",
     json_schema: {
-      name: "rename_en",
+      name: includeSubject ? "rename_en_cot" : "rename_en",
       strict: true,
       schema: {
         type: "object",
-        properties: {
-          name: { type: "string", pattern: `^[A-Za-z0-9 &:+/().'-]{2,${maxLen}}$` },
-        },
-        required: ["name"],
+        properties,
+        required: includeSubject ? ["subject", "name"] : ["name"],
         additionalProperties: false,
       },
     },
@@ -261,34 +278,28 @@ export function buildSiteRenamePayload(
   const host = hostOf(tab.url) || "web";
   const lines: string[] = [];
   if (snippet) lines.push(`Page content: ${snippet}`);
-  lines.push(`Page title: ${(tab.title || "").slice(0, 180)}`);
-  lines.push(`Site (secondary context only): ${host}`);
-  if (languageMode === "english") lines.push("Write the short sidebar label in ENGLISH:");
+  lines.push(`Page title: ${(tab.title || "").slice(0, 200)}`);
+  lines.push(`Site (secondary): ${host}`);
 
   const systemPrompt =
     languageMode === "english"
-      ? 'You create short, specific ENGLISH sidebar labels (2-5 words, max 34 chars) for browser tabs.\n' +
-        "- Focus on the SPECIFIC book, product, video, article, repo, or topic shown in the page content/title.\n" +
-        '- NEVER name a specific item/product/article page after just the storefront or domain (NEVER output "R18 Bookwalker", "Bookwalker Store", "Amazon", "YouTube", or "GitHub" when the page is about a specific item).\n' +
-        "- Always translate non-English titles into natural ASCII English Title Case.\n" +
-        "- Strip notification counts like (5), store slogans, and SEO suffixes.\n" +
-        'Examples: "転生したらスライムだった件 1巻 | BOOK WALKER" -> {"name":"Reincarnated as a Slime Vol. 1"}; "(3) Pull requests · oven-sh/bun · GitHub" -> {"name":"Bun Pull Requests"}.\n' +
-        'Output ONLY JSON {"name":"..."}.'
-      : 'You create short, specific sidebar labels (2-5 words, max 34 chars) for browser tabs.\n' +
-        "- Focus on the SPECIFIC book, product, video, article, repo, or topic shown in the page content/title.\n" +
-        '- NEVER name a specific item/product/article page after just the storefront or domain (NEVER output "R18 Bookwalker", "Bookwalker Store", "Amazon", "YouTube", or "GitHub" when the page is about a specific item).\n' +
+      ? "Create a short, specific English browser tab label from the page title and content.\n" +
+        "Step 1 (subject): Extract ONLY the core specific book, product, video, article, repo, or page title in its original language (strip store names, author lists, publisher names, free-preview slogans, and notification counts).\n" +
+        'Step 2 (name): Always translate that exact "subject" into a crisp 1-5 word English Title Case label (max 34 chars). If the subject is already English, shorten it cleanly. NEVER fall back to just the website/store name.'
+      : "You create short, specific sidebar labels (1-5 words, max 34 chars) for browser tabs.\n" +
+        "- Focus on the SPECIFIC book, product, video, article, repo, or page subject shown in the page content/title.\n" +
+        "- NEVER name a specific item/product/book/video page after just the storefront or website domain.\n" +
         "- CRITICAL: Keep the EXACT same language and script as the page content/title (Japanese -> Japanese, Spanish -> Spanish, English -> English). NEVER translate non-English text into English.\n" +
-        "- Strip notification counts like (5), store slogans, and SEO suffixes.\n" +
-        'Examples: "無職転生 1巻 | 電子書籍ストア BOOK WALKER" -> {"name":"無職転生 1巻"}; "(3) Pull requests · oven-sh/bun · GitHub" -> {"name":"Bun Pull Requests"}.\n' +
+        "- Strip notification counts like (5), store names, author lists, publisher tags, and SEO suffixes.\n" +
         'Output ONLY JSON {"name":"..."}.';
 
   return {
     model,
     temperature: 0,
-    max_tokens: 40,
+    max_tokens: languageMode === "english" ? 72 : 40,
     cache_prompt: true,
     chat_template_kwargs: { enable_thinking: false },
-    response_format: buildRenameResponseFormat(languageMode, 34),
+    response_format: buildRenameResponseFormat(languageMode, 34, languageMode === "english"),
     messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: lines.join("\n") },

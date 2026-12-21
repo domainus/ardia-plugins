@@ -16,6 +16,7 @@ import {
   buildSiteRenamePayload,
   extractHtmlMetadataSnippet,
   extractSnapshotSnippet,
+  extractSnapshotTitle,
   extractWorkspaceFolders,
   hasNonAscii,
   hostOf,
@@ -35,9 +36,11 @@ const LLM_URL_KEY = "llmUrl";
 const LLM_MODEL_KEY = "llmModel";
 const LLM_API_KEY = "llmApiKey";
 const HISTORY_KEY = "renameHistory";
+const ORIGINAL_TITLES_KEY = "originalTitles";
 const ICON_SLOT_KEY = "iconSlot";
 
 const MAX_HISTORY = 30;
+const MAX_ORIGINAL_TITLES = 200;
 const SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 const LLM_CONCURRENCY = 2;
 
@@ -95,7 +98,8 @@ type RawTileFolder = {
   tabs?: string[];
 };
 
-type CachedSnippet = { url: string; title: string; snippet: string; at: number };
+type CachedSnippet = { url: string; title: string; pageTitle: string; snippet: string; at: number };
+type OriginalTitleRecord = { url: string; title: string };
 const snippetCache = new Map<string, CachedSnippet>();
 const panelListeners = new Set<() => void>();
 
@@ -238,6 +242,45 @@ function isSnapshottable(tab: SiteTab | null): tab is SiteTab {
   );
 }
 
+async function readOriginalTitles(): Promise<Record<string, OriginalTitleRecord>> {
+  const raw = await get(ORIGINAL_TITLES_KEY);
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, OriginalTitleRecord>)
+    : {};
+}
+
+async function rememberOriginalTitles(entries: Array<{ id: string; url: string; title: string }>): Promise<void> {
+  if (entries.length === 0) return;
+  const map = await readOriginalTitles();
+  let changed = false;
+  for (const e of entries) {
+    if (!e.id || !e.title) continue;
+    const prev = map[e.id];
+    if (!prev || prev.url !== e.url) {
+      map[e.id] = { url: e.url, title: e.title };
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const keys = Object.keys(map);
+  if (keys.length > MAX_ORIGINAL_TITLES) {
+    for (const k of keys.slice(0, keys.length - MAX_ORIGINAL_TITLES)) delete map[k];
+  }
+  await set(ORIGINAL_TITLES_KEY, map);
+}
+
+async function resolveOriginalTitleForTab(tab: SiteTab, livePageTitle: string): Promise<string> {
+  if (livePageTitle) return livePageTitle;
+  const [map, history] = await Promise.all([readOriginalTitles(), readHistory()]);
+  const saved = map[tab.id];
+  if (saved && saved.url === tab.url && saved.title) return saved.title;
+  for (const batch of history) {
+    const hit = batch.items.find((i) => i.kind === "tab" && i.id === tab.id && i.from);
+    if (hit) return hit.from;
+  }
+  return tab.title || "";
+}
+
 async function fetchPublicHtmlSnippet(url: string): Promise<string> {
   if (!isPublicHttpUrl(url)) return "";
   try {
@@ -253,46 +296,55 @@ async function fetchPublicHtmlSnippet(url: string): Promise<string> {
   }
 }
 
-async function fetchLiveSnapshotSnippet(tab: SiteTab): Promise<string> {
-  if (!isSnapshottable(tab)) return "";
+async function fetchLiveSnapshot(tab: SiteTab): Promise<{ pageTitle: string; snippet: string }> {
+  if (!isSnapshottable(tab)) return { pageTitle: "", snippet: "" };
   try {
     const snap = await call("tabs.snapshot", {
       tab: tab.id,
-      maxRefs: 160,
-      maxTextBytes: 6000,
+      maxRefs: 220,
+      maxTextBytes: 24000,
       interactiveOnly: false,
       wholePage: true,
       occlusion: false,
     });
-    return extractSnapshotSnippet(snap, 320);
+    return {
+      pageTitle: extractSnapshotTitle(snap),
+      snippet: extractSnapshotSnippet(snap, 320),
+    };
   } catch {
-    return "";
+    return { pageTitle: "", snippet: "" };
   }
 }
 
-function storeSnippetCache(tab: SiteTab, snippet: string, now: number): void {
+function storeSnippetCache(tab: SiteTab, pageTitle: string, snippet: string, now: number): void {
   if (snippetCache.size >= 48) {
     const oldest = snippetCache.keys().next().value;
     if (oldest) snippetCache.delete(oldest);
   }
-  snippetCache.set(tab.id, { url: tab.url, title: tab.title, snippet, at: now });
+  snippetCache.set(tab.id, { url: tab.url, title: tab.title, pageTitle, snippet, at: now });
 }
 
-async function getTabSnippet(tab: SiteTab, contentEnabled: boolean): Promise<string> {
-  if (!contentEnabled || !tab || tab.private || !/^https?:\/\//i.test(tab.url || "")) return "";
+async function getTabContext(
+  tab: SiteTab,
+  contentEnabled: boolean,
+): Promise<{ pageTitle: string; snippet: string }> {
+  if (!contentEnabled || !tab || tab.private || !/^https?:\/\//i.test(tab.url || "")) {
+    return { pageTitle: "", snippet: "" };
+  }
   const now = Date.now();
   const cached = snippetCache.get(tab.id);
   if (cached && now - cached.at < SNAPSHOT_TTL_MS && cached.url === tab.url) {
-    return cached.snippet;
+    return { pageTitle: cached.pageTitle, snippet: cached.snippet };
   }
 
-  let snippet = await fetchLiveSnapshotSnippet(tab);
+  const live = await fetchLiveSnapshot(tab);
+  let snippet = live.snippet;
   if (snippet.length < 30) {
     const metaSnippet = await fetchPublicHtmlSnippet(tab.url);
     if (metaSnippet.length > snippet.length) snippet = metaSnippet;
   }
-  storeSnippetCache(tab, snippet, now);
-  return snippet;
+  storeSnippetCache(tab, live.pageTitle, snippet, now);
+  return { pageTitle: live.pageTitle, snippet };
 }
 
 async function queryLlm(
@@ -514,15 +566,17 @@ export async function togglePanel(): Promise<void> {
 async function resolveSiteName(
   tab: SiteTab,
   cfg: LlmConfig,
-): Promise<{ name: string | null; usedAi: boolean }> {
-  const snippet = await getTabSnippet(tab, cfg.contentEnabled);
-  const payload = buildSiteRenamePayload(tab, cfg.model, {
+): Promise<{ name: string | null; usedAi: boolean; sourceTitle: string }> {
+  const { pageTitle, snippet } = await getTabContext(tab, cfg.contentEnabled);
+  const sourceTitle = await resolveOriginalTitleForTab(tab, pageTitle);
+  const effectiveTab: SiteTab = { ...tab, title: sourceTitle || tab.title };
+  const payload = buildSiteRenamePayload(effectiveTab, cfg.model, {
     pageSnippet: snippet,
     languageMode: cfg.languageMode,
   });
   const aiName = await queryLlm(cfg, payload, 34);
-  if (aiName) return { name: aiName, usedAi: true };
-  return { name: suggestHeuristicSiteName(tab), usedAi: false };
+  if (aiName) return { name: aiName, usedAi: true, sourceTitle };
+  return { name: suggestHeuristicSiteName(effectiveTab), usedAi: false, sourceTitle };
 }
 
 async function resolveFolderName(
@@ -530,10 +584,11 @@ async function resolveFolderName(
   cfg: LlmConfig,
 ): Promise<{ name: string | null; usedAi: boolean }> {
   const enrichedTabs = await Promise.all(
-    folder.tabs.slice(0, 6).map(async (t) => ({
-      ...t,
-      snippet: await getTabSnippet(t, cfg.contentEnabled),
-    })),
+    folder.tabs.slice(0, 6).map(async (t) => {
+      const ctx = await getTabContext(t, cfg.contentEnabled);
+      const sourceTitle = await resolveOriginalTitleForTab(t, ctx.pageTitle);
+      return { ...t, title: sourceTitle || t.title, snippet: ctx.snippet };
+    }),
   );
   const fullTabs = [...enrichedTabs, ...folder.tabs.slice(6)];
   const payload = buildFolderRenamePayload({ ...folder, tabs: fullTabs }, cfg.model, {
@@ -572,7 +627,7 @@ export async function renameTabById(targetTabId?: string | null, quiet = false):
   patchPanel({ busyId: tab.id });
   try {
     const cfg = await loadLlmConfig();
-    const { name, usedAi } = await resolveSiteName(tab, cfg);
+    const { name, usedAi, sourceTitle } = await resolveSiteName(tab, cfg);
     if (!name || name === tab.title) {
       await reportOutcome("AI Smart Rename", "Tab title already looks clean.", quiet);
       return;
@@ -584,6 +639,7 @@ export async function renameTabById(targetTabId?: string | null, quiet = false):
       return;
     }
 
+    await rememberOriginalTitles([{ id: tab.id, url: tab.url, title: sourceTitle || tab.title }]);
     await pushUndoBatch([{ kind: "tab", id: tab.id, from: tab.title || "", to: name }]);
     const tag = usedAi ? " (AI)" : "";
     await reportOutcome(`AI Smart Rename${tag}`, `${tab.title || "Tab"} → ${name}`, quiet);
@@ -663,7 +719,7 @@ async function mapBatched<T, R>(items: T[], fn: (item: T) => Promise<R>): Promis
   return results;
 }
 
-type TabRenameChange = { tab: SiteTab; name: string; usedAi: boolean };
+type TabRenameChange = { tab: SiteTab; name: string; usedAi: boolean; sourceTitle: string };
 
 async function applyTabRenamesBatch(
   changes: TabRenameChange[],
@@ -673,6 +729,9 @@ async function applyTabRenamesBatch(
   const ops = changes.map((c) => ({ op: "tab.rename", tab: c.tab.id, title: c.name }));
   const batchRes = await callArdiaApply(ops);
   if (batchRes.ok) {
+    await rememberOriginalTitles(
+      changes.map((c) => ({ id: c.tab.id, url: c.tab.url, title: c.sourceTitle || c.tab.title })),
+    );
     return {
       undoItems: changes.map((c) => ({ kind: "tab", id: c.tab.id, from: c.tab.title || "", to: c.name })),
       aiCount: changes.filter((c) => c.usedAi).length,
@@ -681,6 +740,7 @@ async function applyTabRenamesBatch(
   }
 
   const undoItems: RenameUndoEntry[] = [];
+  const savedOriginals: Array<{ id: string; url: string; title: string }> = [];
   let aiCount = 0;
   let lastError: string | null = batchRes.error ?? null;
   for (const c of changes) {
@@ -689,9 +749,11 @@ async function applyTabRenamesBatch(
       lastError = res.error ?? lastError;
       continue;
     }
+    savedOriginals.push({ id: c.tab.id, url: c.tab.url, title: c.sourceTitle || c.tab.title });
     undoItems.push({ kind: "tab", id: c.tab.id, from: c.tab.title || "", to: c.name });
     if (c.usedAi) aiCount++;
   }
+  await rememberOriginalTitles(savedOriginals);
   return { undoItems, aiCount, lastError };
 }
 
