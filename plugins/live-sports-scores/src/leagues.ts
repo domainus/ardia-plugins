@@ -16,6 +16,18 @@ export type FooterCorner = "beside-sync" | "far-right";
 export type GamePhase = "live" | "pre" | "post";
 export type DateSlate = "yesterday" | "today" | "tomorrow";
 export type LeagueFilter = LeagueId | "all" | "starred";
+export type AutoDismissFinalMins = 0 | 2 | 5 | 10 | 30;
+
+export const AUTO_DISMISS_FINAL_OPTIONS: ReadonlyArray<{
+  mins: AutoDismissFinalMins;
+  label: string;
+}> = [
+  { mins: 0, label: "Off" },
+  { mins: 2, label: "2m" },
+  { mins: 5, label: "5m" },
+  { mins: 10, label: "10m" },
+  { mins: 30, label: "30m" },
+];
 
 export interface LeagueConfig {
   id: LeagueId;
@@ -95,6 +107,7 @@ export interface SportsPrefs {
   autoPinFavorites: boolean;
   notifyFavorites: boolean;
   autoCycleLiveCard: boolean;
+  autoDismissFinalMins: AutoDismissFinalMins;
 }
 
 export const LEAGUES: readonly LeagueConfig[] = [
@@ -125,6 +138,7 @@ export const DEFAULT_PREFS: SportsPrefs = {
   autoPinFavorites: true,
   notifyFavorites: false,
   autoCycleLiveCard: false,
+  autoDismissFinalMins: 5,
 };
 
 export const POPULAR_TEAMS: Partial<Record<LeagueId, Array<{ abbr: string; name: string }>>> = {
@@ -329,6 +343,11 @@ function parseBoolOrDefault(val: unknown, fallback: boolean): boolean {
   return typeof val === "boolean" ? val : fallback;
 }
 
+function parseAutoDismissFinalMins(val: unknown): AutoDismissFinalMins {
+  if (val === 0 || val === 2 || val === 5 || val === 10 || val === 30) return val;
+  return DEFAULT_PREFS.autoDismissFinalMins;
+}
+
 export function sanitizePrefs(raw: unknown): SportsPrefs {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_PREFS };
   const obj = raw as Record<string, unknown>;
@@ -346,5 +365,6 @@ export function sanitizePrefs(raw: unknown): SportsPrefs {
     autoPinFavorites: parseBoolOrDefault(obj.autoPinFavorites, DEFAULT_PREFS.autoPinFavorites),
     notifyFavorites: parseBoolOrDefault(obj.notifyFavorites, DEFAULT_PREFS.notifyFavorites),
     autoCycleLiveCard: parseBoolOrDefault(obj.autoCycleLiveCard, DEFAULT_PREFS.autoCycleLiveCard),
+    autoDismissFinalMins: parseAutoDismissFinalMins(obj.autoDismissFinalMins),
   };
 }

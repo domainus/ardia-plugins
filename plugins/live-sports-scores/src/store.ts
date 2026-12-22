@@ -7,8 +7,10 @@ import {
   computePollDelayMs,
   detectScoreIncreases,
   detectScoreNotifications,
+  findExpiredFinalGameIds,
   freezeLeagueClocks,
   isFavoriteGame,
+  nextFinalDismissDelayMs,
   parseEspnScoreboardStrict,
   parseEspnTeams,
   reconcileLiveClocks,
@@ -16,9 +18,15 @@ import {
   selectActiveLiveCardGames,
   selectDueLeagues,
   sortGames,
+  syncFinalTimestamps,
   teamsUrl,
 } from "./espn";
-import { DEFAULT_PREFS, LEAGUE_BY_ID, sanitizePrefs } from "./leagues";
+import {
+  AUTO_DISMISS_FINAL_OPTIONS,
+  DEFAULT_PREFS,
+  LEAGUE_BY_ID,
+  sanitizePrefs,
+} from "./leagues";
 import type {
   DateSlate,
   GameSummary,
@@ -73,6 +81,7 @@ export type EditableOnboardingPrefs = Pick<
   | "autoPinFavorites"
   | "notifyFavorites"
   | "autoCycleLiveCard"
+  | "autoDismissFinalMins"
 >;
 
 type Listener = () => void;
@@ -111,11 +120,13 @@ let pollScheduleGen = 0;
 let flashScheduleGen = 0;
 let autoCycleScheduleGen = 0;
 let clockScheduleGen = 0;
+let finalDismissScheduleGen = 0;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 let autoCycleTimer: ReturnType<typeof setInterval> | null = null;
 let wakeTimer: ReturnType<typeof setInterval> | null = null;
 let clockTimer: ReturnType<typeof setInterval> | null = null;
+let finalDismissTimer: ReturnType<typeof setTimeout> | null = null;
 let wakeIntervalMs = 0;
 let wakeScheduleGen = 0;
 let lastWakeBeatAt = Date.now();
@@ -138,6 +149,8 @@ let lastLiveCardSig = "";
 const teamFetchInFlight = new Set<LeagueId>();
 const logoFetchInFlight = new Set<string>();
 const dismissedAutoPins = new Set<string>();
+const seenLiveIds = new Set<string>();
+let finalSeenAt = new Map<string, number>();
 let saveChain: Promise<void> = Promise.resolve();
 
 function computeFooterSig(snap: StoreSnapshot): string {
@@ -411,19 +424,102 @@ function collectEnabledGames(leagues: readonly LeagueId[]): GameSummary[] {
   return combined;
 }
 
-function deriveGameState(prefs: SportsPrefs): {
+function recordObservedPhases(games: readonly GameSummary[], nowMs: number): void {
+  for (const game of games) {
+    if (game.phase === "live") seenLiveIds.add(game.id);
+  }
+  if (seenLiveIds.size > 128) seenLiveIds.clear();
+  finalSeenAt = syncFinalTimestamps(games, finalSeenAt, nowMs);
+}
+
+function pruneExpiredPinsFromPrefs(
+  prefs: SportsPrefs,
+  games: readonly GameSummary[],
+  nowMs: number,
+): { prefs: SportsPrefs; changed: boolean } {
+  const expired = findExpiredFinalGameIds(
+    games,
+    finalSeenAt,
+    prefs.autoDismissFinalMins,
+    nowMs,
+  );
+  if (expired.size === 0) return { prefs, changed: false };
+  for (const id of expired) seenLiveIds.delete(id);
+  const keptPins = prefs.pinnedGameIds.filter((id) => !expired.has(id));
+  if (keptPins.length === prefs.pinnedGameIds.length) {
+    return { prefs, changed: false };
+  }
+  return { prefs: { ...prefs, pinnedGameIds: keptPins }, changed: true };
+}
+
+function deriveGameState(prefs: SportsPrefs, nowMs = Date.now()): {
   games: GameSummary[];
   liveCardGames: GameSummary[];
   activeCardGameId: string | null;
 } {
   const raw = collectEnabledGames(prefs.leagues);
   const games = sortGames(raw, prefs.favoriteTeams, prefs.pinnedGameIds);
-  const liveCardGames = selectActiveLiveCardGames(games, prefs, dismissedAutoPins);
+  const liveCardGames = selectActiveLiveCardGames(
+    games,
+    prefs,
+    dismissedAutoPins,
+    { seenLiveIds, finalSeenAt, nowMs },
+  );
   return {
     games,
     liveCardGames,
     activeCardGameId: resolveActiveCardId(liveCardGames, state.activeCardGameId),
   };
+}
+
+function syncFinalDismissTimer(): void {
+  finalDismissScheduleGen += 1;
+  const gen = finalDismissScheduleGen;
+  if (finalDismissTimer !== null) {
+    clearTimeout(finalDismissTimer);
+    finalDismissTimer = null;
+  }
+  const delay = nextFinalDismissDelayMs(
+    state.liveCardGames,
+    finalSeenAt,
+    state.prefs.autoDismissFinalMins,
+  );
+  if (delay === null) return;
+  runDetached(() => {
+    if (gen !== finalDismissScheduleGen) return;
+    if (finalDismissTimer !== null) clearTimeout(finalDismissTimer);
+    finalDismissTimer = setTimeout(() => {
+      finalDismissTimer = null;
+      void pruneExpiredFinalCards(Date.now());
+    }, delay);
+  });
+}
+
+async function pruneExpiredFinalCards(nowMs: number): Promise<void> {
+  if (state.prefs.autoDismissFinalMins <= 0 || state.liveCardGames.length === 0) {
+    syncFinalDismissTimer();
+    return;
+  }
+  const pruned = pruneExpiredPinsFromPrefs(state.prefs, state.games, nowMs);
+  const derived = deriveGameState(pruned.prefs, nowMs);
+  const cardChanged =
+    pruned.changed || derived.liveCardGames.length !== state.liveCardGames.length;
+  if (!cardChanged) {
+    syncFinalDismissTimer();
+    return;
+  }
+  setState({
+    prefs: pruned.prefs,
+    games: derived.games,
+    liveCardGames: derived.liveCardGames,
+    activeCardGameId: derived.activeCardGameId,
+  });
+  if (pruned.changed) await persistPrefs(pruned.prefs);
+  await reconcileDynamicChrome();
+  syncAutoCycleTimer();
+  syncRealtimeClockTimer();
+  syncFinalDismissTimer();
+  syncWakeHeartbeat();
 }
 
 interface LeagueFetchOutcome {
@@ -654,6 +750,7 @@ function syncWakeHeartbeat(): void {
       const elapsed = now - lastWakeBeatAt;
       lastWakeBeatAt = now;
       if (!state.prefs.onboarded) return;
+      void pruneExpiredFinalCards(now);
       if (elapsed > driftThreshold) {
         void refreshScores(true);
       } else if (isAnyLeagueOverdue(now)) {
@@ -839,6 +936,7 @@ function applyUnchangedRefresh(
 function finishRefreshCycle(): void {
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
+  syncFinalDismissTimer();
   syncWakeHeartbeat();
   if (refreshQueued) {
     const nextForce = queuedForceAll;
@@ -856,8 +954,12 @@ function applyChangedRefresh(
   anyOk: boolean,
   nowMs: number,
 ): void {
-  const derived = deriveGameState(state.prefs);
+  const rawAll = collectEnabledGames(state.prefs.leagues);
+  recordObservedPhases(rawAll, nowMs);
+  const pruned = pruneExpiredPinsFromPrefs(state.prefs, rawAll, nowMs);
+  const derived = deriveGameState(pruned.prefs, nowMs);
   setState({
+    prefs: pruned.prefs,
     loading: false,
     games: derived.games,
     liveCardGames: derived.liveCardGames,
@@ -867,6 +969,7 @@ function applyChangedRefresh(
     updatedAt: anyOk ? `Updated ${formatClock(new Date(nowMs))}` : state.updatedAt,
     clockNowMs: nowMs,
   });
+  if (pruned.changed) void persistPrefs(pruned.prefs);
   if (anyOk) {
     recordScoreFlashes(detectScoreIncreases(prevGames, derived.games));
     emitNotifications(prevGames, derived.games);
@@ -912,6 +1015,7 @@ export async function refreshScores(forceAll = false): Promise<void> {
     const { failed, anyOk, anyChanged } = mergeLeagueResults(results, nowMs);
     if (!anyChanged && failed.length === 0) {
       applyUnchangedRefresh(failed, anyOk, nowMs);
+      void pruneExpiredFinalCards(nowMs);
       return;
     }
     applyChangedRefresh(prevGames, failed, anyOk, nowMs);
@@ -1029,10 +1133,12 @@ export async function completeOnboarding(
     (state.selectedLeague !== "starred" && enabledSet.has(state.selectedLeague))
       ? state.selectedLeague
       : "all";
-  const derived = deriveGameState(merged);
+  const nowMs = Date.now();
+  const pruned = pruneExpiredPinsFromPrefs(merged, collectEnabledGames(merged.leagues), nowMs);
+  const derived = deriveGameState(pruned.prefs, nowMs);
 
   setState({
-    prefs: merged,
+    prefs: pruned.prefs,
     onboardingOpen: false,
     popoverOpen: true,
     selectedLeague: validFilter,
@@ -1043,10 +1149,11 @@ export async function completeOnboarding(
     activeCardGameId: derived.activeCardGameId,
     staleLeagues: state.staleLeagues.filter((id) => enabledSet.has(id)),
   });
-  await persistPrefs(merged);
+  await persistPrefs(pruned.prefs);
   await reconcileDynamicChrome();
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
+  syncFinalDismissTimer();
   syncWakeHeartbeat();
   void refreshScores(true);
 }
@@ -1056,6 +1163,7 @@ export async function togglePinGame(gameId: string): Promise<void> {
   const existing = state.prefs.pinnedGameIds;
   const isManual = existing.includes(gameId);
   const isShownOnCard = state.liveCardGames.some((g) => g.id === gameId);
+  const nowMs = Date.now();
 
   let pinnedGameIds = existing;
   if (isManual) {
@@ -1066,11 +1174,14 @@ export async function togglePinGame(gameId: string): Promise<void> {
   } else {
     dismissedAutoPins.delete(gameId);
     pinnedGameIds = [...existing, gameId].slice(-24);
+    if (state.games.some((g) => g.id === gameId && g.phase === "post")) {
+      finalSeenAt.set(gameId, nowMs);
+    }
   }
   if (dismissedAutoPins.size > 64) dismissedAutoPins.clear();
 
   const nextPrefs: SportsPrefs = { ...state.prefs, pinnedGameIds };
-  const derived = deriveGameState(nextPrefs);
+  const derived = deriveGameState(nextPrefs, nowMs);
   setState({
     prefs: nextPrefs,
     games: derived.games,
@@ -1081,6 +1192,7 @@ export async function togglePinGame(gameId: string): Promise<void> {
   await reconcileDynamicChrome();
   syncAutoCycleTimer();
   syncRealtimeClockTimer();
+  syncFinalDismissTimer();
   syncWakeHeartbeat();
   scheduleNextPoll();
   void prefetchGameLogos(derived.liveCardGames, []);
@@ -1216,6 +1328,39 @@ export async function toggleAutoCycleLiveCard(): Promise<void> {
   void notify(
     "Live Sports",
     nextVal ? "Auto-cycle live pinned games: On (every 14s)" : "Auto-cycle live pinned games: Off",
+  );
+}
+
+export async function cycleAutoDismissFinalMins(): Promise<void> {
+  const idx = AUTO_DISMISS_FINAL_OPTIONS.findIndex(
+    (opt) => opt.mins === state.prefs.autoDismissFinalMins,
+  );
+  const nextOpt =
+    AUTO_DISMISS_FINAL_OPTIONS[(idx + 1) % AUTO_DISMISS_FINAL_OPTIONS.length];
+  const nowMs = Date.now();
+  const basePrefs: SportsPrefs = {
+    ...state.prefs,
+    autoDismissFinalMins: nextOpt.mins,
+  };
+  const pruned = pruneExpiredPinsFromPrefs(basePrefs, state.games, nowMs);
+  const derived = deriveGameState(pruned.prefs, nowMs);
+  setState({
+    prefs: pruned.prefs,
+    games: derived.games,
+    liveCardGames: derived.liveCardGames,
+    activeCardGameId: derived.activeCardGameId,
+  });
+  await persistPrefs(pruned.prefs);
+  await reconcileDynamicChrome();
+  syncAutoCycleTimer();
+  syncRealtimeClockTimer();
+  syncFinalDismissTimer();
+  syncWakeHeartbeat();
+  void notify(
+    "Live Sports",
+    nextOpt.mins === 0
+      ? "Auto-dismiss finished cards: Off"
+      : `Auto-dismiss finished cards: After ${nextOpt.mins} min`,
   );
 }
 

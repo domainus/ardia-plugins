@@ -4,6 +4,7 @@ import type { ViewContext } from "ardia/ui";
 import { Icon } from "ardia/widgets";
 import {
   bootStore,
+  cycleAutoDismissFinalMins,
   getSnapshot,
   openOnboarding,
   refreshScores,
@@ -22,6 +23,7 @@ function handleCommandId(id: string): void {
   else if (id === "live-sports-scores.prev") triggerCardStepCommand(-1);
   else if (id === "live-sports-scores.restore-pins") void restoreAutoPinnedGames();
   else if (id === "live-sports-scores.toggle-cycle") void toggleAutoCycleLiveCard();
+  else if (id === "live-sports-scores.cycle-auto-dismiss") void cycleAutoDismissFinalMins();
 }
 
 export default function LiveSportsFooterOverlay(_props: unknown, cx: ViewContext) {

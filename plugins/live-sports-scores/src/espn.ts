@@ -705,12 +705,95 @@ export function sortGames(
   return keyed.map((entry) => entry.game);
 }
 
+export function syncFinalTimestamps(
+  games: readonly GameSummary[],
+  prevFinalSeenAt: ReadonlyMap<string, number>,
+  nowMs = Date.now(),
+): Map<string, number> {
+  const next = new Map<string, number>();
+  for (const game of games) {
+    if (game.phase !== "post") continue;
+    next.set(game.id, prevFinalSeenAt.get(game.id) ?? nowMs);
+  }
+  return next;
+}
+
+export function isFinalGameExpired(
+  game: GameSummary,
+  finalSeenAt: ReadonlyMap<string, number>,
+  dismissMins: number,
+  nowMs: number,
+): boolean {
+  if (game.phase !== "post" || dismissMins <= 0) return false;
+  const seenAt = finalSeenAt.get(game.id);
+  if (seenAt === undefined) return false;
+  return nowMs - seenAt >= dismissMins * 60_000;
+}
+
+export function findExpiredFinalGameIds(
+  games: readonly GameSummary[],
+  finalSeenAt: ReadonlyMap<string, number>,
+  dismissMins: number,
+  nowMs = Date.now(),
+): Set<string> {
+  const expired = new Set<string>();
+  if (dismissMins <= 0) return expired;
+  for (const game of games) {
+    if (isFinalGameExpired(game, finalSeenAt, dismissMins, nowMs)) {
+      expired.add(game.id);
+    }
+  }
+  return expired;
+}
+
+export function nextFinalDismissDelayMs(
+  cardGames: readonly GameSummary[],
+  finalSeenAt: ReadonlyMap<string, number>,
+  dismissMins: number,
+  nowMs = Date.now(),
+): number | null {
+  if (dismissMins <= 0) return null;
+  const ttlMs = dismissMins * 60_000;
+  let earliest = Number.MAX_SAFE_INTEGER;
+  for (const game of cardGames) {
+    if (game.phase !== "post") continue;
+    const seenAt = finalSeenAt.get(game.id) ?? nowMs;
+    const remain = seenAt + ttlMs - nowMs;
+    if (remain < earliest) earliest = remain;
+  }
+  if (earliest === Number.MAX_SAFE_INTEGER) return null;
+  return Math.max(250, earliest);
+}
+
+function shouldAutoPinFavorite(
+  game: GameSummary,
+  prefs: SportsPrefs,
+  favSet: ReadonlySet<string>,
+  dismissedIds: ReadonlySet<string>,
+  seenLiveIds: ReadonlySet<string>,
+): boolean {
+  if (!prefs.autoPinFavorites || dismissedIds.has(game.id)) return false;
+  const eligiblePhase =
+    game.phase === "live" || (game.phase === "post" && seenLiveIds.has(game.id));
+  return eligiblePhase && isFavoriteGame(game, favSet);
+}
+
+export interface LiveCardSelectionContext {
+  seenLiveIds?: ReadonlySet<string>;
+  finalSeenAt?: ReadonlyMap<string, number>;
+  nowMs?: number;
+}
+
 export function selectActiveLiveCardGames(
   games: readonly GameSummary[],
   prefs: SportsPrefs,
   dismissedIds: ReadonlySet<string> = new Set(),
+  ctx: LiveCardSelectionContext = {},
 ): GameSummary[] {
   if (prefs.placement === "icon-only") return [];
+  const seenLiveIds = ctx.seenLiveIds ?? new Set<string>();
+  const finalSeenAt = ctx.finalSeenAt ?? new Map<string, number>();
+  const nowMs = ctx.nowMs ?? Date.now();
   const pinSet = new Set(prefs.pinnedGameIds);
   const favSet = buildFavoriteSet(prefs.favoriteTeams);
   const manual: GameSummary[] = [];
@@ -719,15 +802,13 @@ export function selectActiveLiveCardGames(
 
   for (const game of games) {
     if (seen.has(game.id)) continue;
+    if (isFinalGameExpired(game, finalSeenAt, prefs.autoDismissFinalMins, nowMs)) {
+      continue;
+    }
     if (pinSet.has(game.id)) {
       seen.add(game.id);
       manual.push(game);
-    } else if (
-      prefs.autoPinFavorites &&
-      game.phase === "live" &&
-      !dismissedIds.has(game.id) &&
-      isFavoriteGame(game, favSet)
-    ) {
+    } else if (shouldAutoPinFavorite(game, prefs, favSet, dismissedIds, seenLiveIds)) {
       seen.add(game.id);
       autoFav.push(game);
     }

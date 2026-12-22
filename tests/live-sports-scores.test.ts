@@ -15,10 +15,12 @@ import {
   detectScoreNotifications,
   fastStringFingerprint,
   filterTeams,
+  findExpiredFinalGameIds,
   formatEspnDateParam,
   formatLiveStatusText,
   formatVenueLabel,
   freezeLeagueClocks,
+  nextFinalDismissDelayMs,
   normalizeHexColor,
   parseEspnScoreboard,
   parseEspnScoreboardStrict,
@@ -28,6 +30,7 @@ import {
   selectActiveLiveCardGames,
   selectDueLeagues,
   sortGames,
+  syncFinalTimestamps,
   teamsUrl,
   toCompactLogoUrl,
 } from "../plugins/live-sports-scores/src/espn";
@@ -818,5 +821,68 @@ describe("live-sports-scores ESPN parser & helpers", () => {
     const frozen2 = freezeLeagueClocks(frozen1.games, now + 20_000);
     expect(frozen2.changed).toBe(false);
     expect(frozen2.games).toBe(frozen1.games);
+  });
+
+  test("auto-dismisses finished manual and favorite score cards after configured minutes", () => {
+    expect(DEFAULT_PREFS.autoDismissFinalMins).toBe(5);
+    expect(sanitizePrefs({ autoDismissFinalMins: 10 }).autoDismissFinalMins).toBe(10);
+    expect(sanitizePrefs({ autoDismissFinalMins: 0 }).autoDismissFinalMins).toBe(0);
+    expect(sanitizePrefs({ autoDismissFinalMins: 999 }).autoDismissFinalMins).toBe(5);
+
+    const t0 = 2_000_000;
+    const base = parseEspnScoreboard("nba", SAMPLE_NBA_JSON, t0)[0];
+    const finished: GameSummary = { ...base, phase: "post", statusText: "Final" };
+    const finalMap = syncFinalTimestamps([finished], new Map(), t0);
+    expect(finalMap.get(finished.id)).toBe(t0);
+    // Preserves initial final timestamp on subsequent polls
+    const finalMapLater = syncFinalTimestamps([finished], finalMap, t0 + 120_000);
+    expect(finalMapLater.get(finished.id)).toBe(t0);
+
+    const prefs: SportsPrefs = {
+      ...DEFAULT_PREFS,
+      onboarded: true,
+      favoriteTeams: [teamKey("nba", "DEN")],
+      pinnedGameIds: [],
+      autoPinFavorites: true,
+      autoDismissFinalMins: 5,
+    };
+    const seenLive = new Set([finished.id]);
+
+    // Favorite game that just finished stays on card during 5-minute grace window
+    expect(
+      selectActiveLiveCardGames([finished], prefs, new Set(), {
+        seenLiveIds: seenLive,
+        finalSeenAt: finalMap,
+        nowMs: t0 + 4 * 60_000,
+      }).map((g) => g.id),
+    ).toEqual([finished.id]);
+    expect(nextFinalDismissDelayMs([finished], finalMap, 5, t0 + 4 * 60_000)).toBe(60_000);
+
+    // At 5 minutes elapsed, auto-dismisses favorite & manual pins
+    expect(
+      selectActiveLiveCardGames([finished], prefs, new Set(), {
+        seenLiveIds: seenLive,
+        finalSeenAt: finalMap,
+        nowMs: t0 + 5 * 60_000,
+      }),
+    ).toEqual([]);
+    expect(
+      selectActiveLiveCardGames([finished], { ...prefs, pinnedGameIds: [finished.id] }, new Set(), {
+        finalSeenAt: finalMap,
+        nowMs: t0 + 5 * 60_000,
+      }),
+    ).toEqual([]);
+    expect(findExpiredFinalGameIds([finished], finalMap, 5, t0 + 5 * 60_000).has(finished.id)).toBe(true);
+
+    // When disabled (0 = Off), finished manual pin never expires
+    expect(
+      selectActiveLiveCardGames(
+        [finished],
+        { ...prefs, pinnedGameIds: [finished.id], autoDismissFinalMins: 0 },
+        new Set(),
+        { finalSeenAt: finalMap, nowMs: t0 + 60 * 60_000 },
+      ).map((g) => g.id),
+    ).toEqual([finished.id]);
+    expect(nextFinalDismissDelayMs([finished], finalMap, 0, t0)).toBeNull();
   });
 });

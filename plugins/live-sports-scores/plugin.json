@@ -2,7 +2,7 @@
   "manifest": 3,
   "id": "live-sports-scores",
   "name": "Live Sports Scores",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Facet-style live sports scores in your sidebar with native 120Hz spring swipes, live game situation & possession cues, date slates, favorite alerts, and guided onboarding.",
   "capabilities": {
     "net": true,
@@ -47,6 +47,10 @@
       {
         "id": "live-sports-scores.toggle-cycle",
         "title": "Live Sports: Toggle Auto-Cycle Pinned Games"
+      },
+      {
+        "id": "live-sports-scores.cycle-auto-dismiss",
+        "title": "Live Sports: Cycle Auto-Dismiss Finished Cards"
       }
     ],
     "shortcuts": [

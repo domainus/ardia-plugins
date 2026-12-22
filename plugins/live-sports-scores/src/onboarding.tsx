@@ -1,8 +1,15 @@
 import type { ViewContext } from "ardia/ui";
 import { Icon, TextInput } from "ardia/widgets";
 import { buildFavoriteSet, filterTeams } from "./espn";
-import { LEAGUES, LEAGUE_BY_ID, POPULAR_TEAMS, teamKey } from "./leagues";
+import {
+  AUTO_DISMISS_FINAL_OPTIONS,
+  LEAGUES,
+  LEAGUE_BY_ID,
+  POPULAR_TEAMS,
+  teamKey,
+} from "./leagues";
 import type {
+  AutoDismissFinalMins,
   FooterCorner,
   LeagueId,
   PlacementMode,
@@ -334,6 +341,41 @@ function TeamChipList(props: {
   );
 }
 
+function AutoDismissPicker(props: {
+  value: AutoDismissFinalMins;
+  onChange: (mins: AutoDismissFinalMins) => void;
+}) {
+  const statusLabel = props.value === 0 ? "Off" : `After ${props.value} min`;
+  return (
+    <div class="flex flex-col gap-1.5 px-3 py-2 rounded-[9px] bg-surface border border-border">
+      <div class="flex flex-row items-center justify-between gap-2">
+        <div class="text-[11px] text-foreground">Auto-dismiss finished cards</div>
+        <div class="text-[10px] font-semibold text-accent whitespace-nowrap shrink-0">
+          {statusLabel}
+        </div>
+      </div>
+      <div class="flex flex-row items-center gap-1">
+        {AUTO_DISMISS_FINAL_OPTIONS.map((opt) => {
+          const active = props.value === opt.mins;
+          return (
+            <div
+              key={opt.mins}
+              class={
+                active
+                  ? "flex-1 flex flex-row items-center justify-center py-1 rounded-[6px] bg-surface-hover border border-accent text-[10px] font-semibold text-foreground whitespace-nowrap cursor-pointer"
+                  : "flex-1 flex flex-row items-center justify-center py-1 rounded-[6px] bg-surface border border-border text-[10px] text-muted hover:bg-surface-hover whitespace-nowrap cursor-pointer"
+              }
+              onClick={() => props.onChange(opt.mins)}
+            >
+              {opt.label}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function TeamsStep(props: {
   leagues: readonly LeagueId[];
   activeLeague: LeagueId;
@@ -345,6 +387,7 @@ function TeamsStep(props: {
   autoPinFavorites: boolean;
   notifyFavorites: boolean;
   autoCycleLiveCard: boolean;
+  autoDismissFinalMins: AutoDismissFinalMins;
   onSelectLeague: (league: LeagueId) => void;
   onRetryLeague: (league: LeagueId) => void;
   onQueryChange: (value: string) => void;
@@ -352,6 +395,7 @@ function TeamsStep(props: {
   onToggleAutoPin: () => void;
   onToggleNotify: () => void;
   onToggleAutoCycle: () => void;
+  onChangeAutoDismiss: (mins: AutoDismissFinalMins) => void;
 }) {
   const teamLeagues = props.leagues.filter((id) => LEAGUE_BY_ID[id].kind === "team");
   const currentLeague = teamLeagues.includes(props.activeLeague)
@@ -427,25 +471,31 @@ function TeamsStep(props: {
         </div>
       )}
 
-      {teamLeagues.length > 0 ? (
-        <div class="flex flex-col gap-1.5 pt-1">
+      <div class="flex flex-col gap-1.5 pt-1">
+        {teamLeagues.length > 0 ? (
           <ToggleRow
             label="Auto-pin live favorite games to footer card"
             checked={props.autoPinFavorites}
             onToggle={props.onToggleAutoPin}
           />
-          <ToggleRow
-            label="Auto-cycle when 2+ live games are pinned"
-            checked={props.autoCycleLiveCard}
-            onToggle={props.onToggleAutoCycle}
-          />
+        ) : null}
+        <ToggleRow
+          label="Auto-cycle when 2+ live games are pinned"
+          checked={props.autoCycleLiveCard}
+          onToggle={props.onToggleAutoCycle}
+        />
+        <AutoDismissPicker
+          value={props.autoDismissFinalMins}
+          onChange={props.onChangeAutoDismiss}
+        />
+        {teamLeagues.length > 0 ? (
           <ToggleRow
             label="Notify on favorite game kickoff & final"
             checked={props.notifyFavorites}
             onToggle={props.onToggleNotify}
           />
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -460,6 +510,7 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
     autoPinFavorites: props.initialPrefs.autoPinFavorites,
     notifyFavorites: props.initialPrefs.notifyFavorites,
     autoCycleLiveCard: props.initialPrefs.autoCycleLiveCard,
+    autoDismissFinalMins: props.initialPrefs.autoDismissFinalMins,
   }));
   const [teamTab, setTeamTab] = cx.useState<LeagueId>(
     () => props.initialPrefs.leagues[0] ?? "nfl",
@@ -540,6 +591,7 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
             autoPinFavorites={draft.autoPinFavorites}
             notifyFavorites={draft.notifyFavorites}
             autoCycleLiveCard={draft.autoCycleLiveCard}
+            autoDismissFinalMins={draft.autoDismissFinalMins}
             onSelectLeague={selectTeamLeague}
             onRetryLeague={(league) => props.onLoadLeagueTeams(league, true)}
             onQueryChange={setTeamQuery}
@@ -557,6 +609,9 @@ export function OnboardingWizard(props: OnboardingProps, cx: ViewContext) {
             }
             onToggleAutoCycle={() =>
               setDraft((d) => ({ ...d, autoCycleLiveCard: !d.autoCycleLiveCard }))
+            }
+            onChangeAutoDismiss={(autoDismissFinalMins) =>
+              setDraft((d) => ({ ...d, autoDismissFinalMins }))
             }
           />
         )}

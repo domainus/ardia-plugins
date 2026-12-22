@@ -2,6 +2,12 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.27.0] - 2026-12-22
+### Added
+- **`live-sports-scores` (`v1.13.0`):**
+  - **Auto-dismiss finished score cards (default 5 min, configurable):** Tracks when pinned or live-watched favorite games reach `Final`, keeps them visible for a configurable grace window (**5 min** by default), and then automatically unpins/dismisses them using a single detached one-shot timer (zero background polling overhead) and collapses the footer card back to `0px` when empty.
+  - **Configurable setting (`Off`, `2m`, `5m`, `10m`, `30m`):** Added an **Auto-dismiss finished cards** segmented selector in Setup & Preferences (available for all leagues including F1/UFC) plus a Command Bar action **`Live Sports: Cycle Auto-Dismiss Finished Cards`**.
+
 ## [v1.26.0] - 2026-12-21
 ### Performance & Efficiency
 - **`live-sports-scores` (`v1.12.0`):**
