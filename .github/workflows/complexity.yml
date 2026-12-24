@@ -18,13 +18,14 @@ jobs:
   complexity:
     name: Measure & Enforce Cyclomatic Complexity
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       MAX_CYCLOMATIC: "12"
       WARN_CYCLOMATIC: "9"
       MAX_DEPTH: "4"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -37,12 +38,13 @@ jobs:
       - name: Run AST cyclomatic complexity gate
         id: ast_gate
         continue-on-error: true
+        shell: bash # Has pipefail. Without it, tee hides a failed gate.
         run: |
           bun run scripts/check-complexity.ts --json | tee complexity-summary.md
 
       - name: Upload complexity report artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cyclomatic-complexity-report
           path: |
@@ -52,7 +54,7 @@ jobs:
 
       - name: Post complexity report on Pull Request
         if: always() && github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require("fs");
