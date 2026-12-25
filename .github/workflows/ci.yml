@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Validate, Typecheck, Lint & Test
+    name: Validate, Typecheck, Lint, Test & ShellCheck
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,31 +27,55 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Restore Bun cache
+        id: bun-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json') }}
+          restore-keys: bun-${{ runner.os }}-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Validate Manifest v3 plugins
-        run: bun run validate
+      - name: Save Bun cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ steps.bun-cache.outputs.cache-primary-key }}
 
-      - name: TypeScript strict typecheck
-        run: bun run typecheck
+      - name: Run validate, typecheck, lint, test & shellcheck in parallel
+        run: |
+          set -u
+          log_dir="$(mktemp -d)"
+          pids=() names=()
+          start() {
+            names+=("$1"); shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
 
-      - name: ESLint static checks
-        run: bun run lint
+          start "Validate Manifest v3 plugins" bun run validate
+          start "TypeScript strict typecheck" bun run typecheck
+          start "ESLint static checks" bun run lint
+          start "Unit test suite" bun run test
+          start "Shell Script Lint" shellcheck -S warning install.sh scripts/*.sh
 
-      - name: Run unit test suite
-        run: bun run test
-
-  shellcheck:
-    name: Shell Script Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Run ShellCheck
-        run: shellcheck -S warning install.sh scripts/*.sh
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${names[$i]} (exit $status)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          rm -rf "$log_dir"
+          exit "$failed"
 
   secrets:
     name: Secret Scan (Gitleaks)

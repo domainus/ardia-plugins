@@ -3,8 +3,20 @@ name: Cyclomatic Complexity Gate
 on:
   push:
     branches: [main]
+    paths:
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "package.json"
+      - "bun.lock*"
+      - ".github/workflows/complexity.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "package.json"
+      - "bun.lock*"
+      - ".github/workflows/complexity.yml"
 
 permissions:
   contents: read
@@ -32,15 +44,50 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Restore Bun cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json') }}
+          restore-keys: bun-${{ runner.os }}-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Run AST cyclomatic complexity gate
-        id: ast_gate
+      - name: Run AST & ESLint complexity gates in parallel
+        id: gates
         continue-on-error: true
         shell: bash # Has pipefail. Without it, tee hides a failed gate.
         run: |
-          bun run scripts/check-complexity.ts --json | tee complexity-summary.md
+          set -u
+          log_dir="$(mktemp -d)"
+
+          (
+            set -o pipefail
+            bun run scripts/check-complexity.ts --json | tee complexity-summary.md
+          ) > "$log_dir/ast.log" 2>&1 & pid_ast=$!
+
+          bunx eslint --rule 'complexity: ["error", {"max": 12}]' --rule 'max-depth: ["error", 4]' \
+            "plugins/**/*.{ts,tsx}" "scripts/**/*.ts" > "$log_dir/eslint.log" 2>&1 & pid_eslint=$!
+
+          ast_rc=0
+          wait "$pid_ast" || ast_rc=$?
+          echo "::group::AST cyclomatic complexity gate (exit $ast_rc)"
+          cat "$log_dir/ast.log"
+          echo "::endgroup::"
+
+          eslint_rc=0
+          wait "$pid_eslint" || eslint_rc=$?
+          echo "::group::ESLint complexity & max-depth gate (exit $eslint_rc)"
+          cat "$log_dir/eslint.log"
+          echo "::endgroup::"
+
+          rm -rf "$log_dir"
+          echo "ast_rc=$ast_rc" >> "$GITHUB_OUTPUT"
+          echo "eslint_rc=$eslint_rc" >> "$GITHUB_OUTPUT"
+          if [ "$ast_rc" -ne 0 ] || [ "$eslint_rc" -ne 0 ]; then
+            exit 1
+          fi
 
       - name: Upload complexity report artifact
         if: always()
@@ -85,10 +132,6 @@ jobs:
               });
             }
 
-      - name: Enforce ESLint complexity & max-depth rules
-        run: |
-          bunx eslint --rule 'complexity: ["error", {"max": 12}]' --rule 'max-depth: ["error", 4]' "plugins/**/*.{ts,tsx}" "scripts/**/*.ts"
-
-      - name: Fail job if AST complexity gate failed
-        if: steps.ast_gate.outcome != 'success'
+      - name: Fail job if either complexity gate failed
+        if: steps.gates.outcome != 'success'
         run: exit 1

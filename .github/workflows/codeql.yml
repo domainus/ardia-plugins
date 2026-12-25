@@ -3,8 +3,28 @@ name: CodeQL Security Analysis
 on:
   push:
     branches: [main]
+    paths:
+      - "**/*.js"
+      - "**/*.jsx"
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "package.json"
+      - "bun.lock*"
+      - ".github/workflows/codeql.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "**/*.js"
+      - "**/*.jsx"
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "package.json"
+      - "bun.lock*"
+      - ".github/workflows/codeql.yml"
   schedule:
     - cron: "0 9 * * 1"
 
