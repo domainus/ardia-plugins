@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildLlmTabClusterPayload,
+  canonicalizeExistingFolders,
   classifyHeuristic,
   extractSnapshotSnippet,
+  extractWorkspaceFolders,
+  normalizeFolderName,
   normalizeLlmClusters,
   parseLlmClusterResponse,
+  planTidyActions,
 } from "../plugins/topic-tidy-tabs/src/classify";
-import type { LooseTab } from "../plugins/topic-tidy-tabs/src/classify";
+import type { ExistingFolder, LooseTab } from "../plugins/topic-tidy-tabs/src/classify";
 
 function tab(id: string, url: string, title: string, snippet?: string): LooseTab {
   return {
@@ -154,5 +158,121 @@ describe("topic-tidy-tabs", () => {
     };
     expect(orig.messages[0].content).toContain("Do NOT translate");
     expect(eng.messages[0].content).toContain("Always translate");
+  });
+
+  test("extractWorkspaceFolders reads unpinned folders and ignores pinned or unnamed ones", () => {
+    const ws = {
+      windows: [
+        {
+          id: "w1",
+          spaces: [
+            {
+              profile: "default",
+              tabs: [
+                {
+                  type: "group",
+                  id: "g-gh-1",
+                  name: "GitHub",
+                  pinned: false,
+                  parent: null,
+                  items: [
+                    { type: "tab", id: "t1", url: "https://github.com/a/b", title: "Repo A" },
+                    { type: "tab", id: "t2", url: "https://github.com/c/d", title: "Repo B" },
+                  ],
+                },
+                {
+                  type: "group",
+                  id: "g-pinned",
+                  name: "GitHub",
+                  pinned: true,
+                  parent: null,
+                  items: [{ type: "tab", id: "t3", url: "https://github.com/p/q", title: "Pinned" }],
+                },
+                {
+                  type: "group",
+                  id: "g-unnamed",
+                  name: "",
+                  pinned: false,
+                  parent: null,
+                  items: [{ type: "tab", id: "t4", url: "https://example.com", title: "Unnamed" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const folders = extractWorkspaceFolders(ws, "w1", "default");
+    expect(folders).toHaveLength(1);
+    expect(folders[0].id).toBe("g-gh-1");
+    expect(folders[0].hosts).toEqual(["github.com", "github.com"]);
+  });
+
+  test("consolidates duplicate same-name folders and routes matching loose tabs into existing folders", () => {
+    expect(normalizeFolderName("  GitHub! ")).toBe("github");
+    const existing: ExistingFolder[] = [
+      { id: "g1", name: "github", tabIds: ["e1", "e2"], hosts: ["github.com", "github.com"], sampleTitles: ["PR 1"] },
+      { id: "g2", name: "GitHub", tabIds: ["e3", "e4", "e5"], hosts: ["github.com", "github.com", "github.com"], sampleTitles: ["Repo"] },
+      { id: "g3", name: "Github", tabIds: ["e6"], hosts: ["github.com"], sampleTitles: ["Issue"] },
+      { id: "g4", name: "Hugging Face", tabIds: ["e7", "e8"], hosts: ["huggingface.co", "huggingface.co"], sampleTitles: ["Models"] },
+    ];
+
+    const { canonical, merges } = canonicalizeExistingFolders(existing);
+    expect(canonical.map((f) => `${f.id}:${f.name}`)).toEqual(["g2:GitHub", "g4:Hugging Face"]);
+    expect(merges).toEqual([
+      {
+        targetGroupId: "g2",
+        targetName: "GitHub",
+        sourceGroupIds: ["g1", "g3"],
+        tabIds: ["e1", "e2", "e6"],
+      },
+    ]);
+
+    const loose = [
+      tab("l1", "https://github.com/domainus/ardia-plugins", "ardia-plugins"),
+      tab("l2", "https://huggingface.co/Qwen/Qwen3", "Qwen3"),
+      tab("l3", "https://docs.rs/serde", "serde docs"),
+      tab("l4", "https://docs.rs/tokio", "tokio docs"),
+      tab("l5", "https://example.org/weather", "Weather"),
+    ];
+
+    // Prompt includes existing folders and instructs reuse
+    const payload = buildLlmTabClusterPayload(loose, "ardia-tiny", "original", canonical) as {
+      messages: Array<{ content: string }>;
+    };
+    expect(payload.messages[0].content).toContain("REUSE EXISTING FOLDERS");
+    expect(payload.messages[1].content).toContain("Existing folders: GitHub (github.com); Hugging Face (huggingface.co)");
+
+    // Single loose tab matching an existing folder is kept (not dropped as singleton)
+    const llmBody = JSON.stringify({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              items: [
+                { tab: 1, topic: "GitHub" },
+                { tab: 2, topic: "Hugging Face" },
+                { tab: 3, topic: "Rust Docs" },
+                { tab: 4, topic: "Rust Docs" },
+                { tab: 5, topic: "Weather" },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    const clusters = parseLlmClusterResponse(llmBody, loose, canonical)!;
+    const plan = planTidyActions(clusters, loose, existing);
+    expect(plan.merges).toHaveLength(1);
+    expect(plan.addToExisting).toEqual([
+      { groupId: "g2", name: "GitHub", tabIds: ["l1"] },
+      { groupId: "g4", name: "Hugging Face", tabIds: ["l2"] },
+    ]);
+    expect(plan.createNew.map((c) => `${c.name}:${c.tabIds.join(",")}`)).toEqual(["Rust Docs:l3,l4"]);
+
+    // Even in heuristic mode (no LLM), a single loose github.com tab routes to existing GitHub folder
+    const heuristicPlan = planTidyActions(classifyHeuristic(loose), loose, existing);
+    expect(heuristicPlan.addToExisting.find((a) => a.groupId === "g2")?.tabIds).toEqual(["l1"]);
+    expect(heuristicPlan.addToExisting.find((a) => a.groupId === "g4")?.tabIds).toEqual(["l2"]);
   });
 });

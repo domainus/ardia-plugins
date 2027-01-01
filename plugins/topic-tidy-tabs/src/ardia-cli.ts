@@ -169,3 +169,23 @@ export async function callArdiaApply(ops: Record<string, unknown>[]): Promise<Cl
   ]);
   return parseApplyReply(res.stdout, res.stderr, res.code);
 }
+
+export async function callArdiaWorkspace(
+  windowId?: string,
+  profile?: string,
+): Promise<unknown> {
+  const params: Record<string, string> = {};
+  if (windowId) params.window = windowId;
+  if (profile) params.profile = profile;
+  const args = ["call", "--json", "workspace"];
+  if (Object.keys(params).length > 0) {
+    args.push("--params", JSON.stringify(params));
+  }
+  const res = await runArdiaCli(args);
+  if (res.code !== 0 && res.code !== null) return null;
+  try {
+    return JSON.parse(res.stdout.trim()) as unknown;
+  } catch {
+    return null;
+  }
+}

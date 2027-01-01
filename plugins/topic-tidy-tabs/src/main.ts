@@ -2,6 +2,7 @@ import { actions, bindAction, command } from "ardia/chrome";
 import { fired } from "ardia/shortcuts";
 import {
   ensureTabEvents,
+  mergeDuplicateFolders,
   runTopicTidy,
   scheduleAutoCheck,
   toggleAuto,
@@ -14,6 +15,8 @@ import {
 function handleCommand(id: string): void {
   if (id === "topic-tidy-tabs.run") {
     runTopicTidy({ manual: true }).catch((e) => console.error("[topic-tidy-tabs]", e));
+  } else if (id === "topic-tidy-tabs.merge-duplicates") {
+    mergeDuplicateFolders().catch((e) => console.error("[topic-tidy-tabs]", e));
   } else if (id === "topic-tidy-tabs.undo") {
     undoLastTidy().catch((e) => console.error("[topic-tidy-tabs]", e));
   } else if (id === "topic-tidy-tabs.toggle-auto") {

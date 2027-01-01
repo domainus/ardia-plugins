@@ -2,6 +2,13 @@
 
 All notable changes to this repository are documented in this file.
 
+## [v1.28.0] - 2026-12-31
+### Added
+- **`topic-tidy-tabs` (`v1.10.0`):**
+  - **Existing-folder reuse (no duplicate folders):** Reads existing unpinned top-level folders in the active window/profile via `workspace` RPC, supplies them to the local LLM prompt, and routes matching loose tabs (including singletons and host-dominant matches in heuristic mode) directly into existing folders via `tab.move` instead of calling `group.create`.
+  - **Automatic duplicate-folder consolidation:** Detects existing duplicate unpinned folders sharing the same normalized name (e.g., multiple `GitHub` / `github` / `Github` folders) and merges their tabs into the largest canonical folder during Tidy or on demand via the new **`Topic Tidy Tabs: Merge Duplicate Folders`** Command Bar action.
+  - **Upgraded one-step Undo (`Mod+Alt+U`):** Reverses both newly created topic groups (`group.ungroup`) and loose tabs moved into existing folders (`tab.move` back to top level).
+
 ## [v1.27.0] - 2026-12-22
 ### Added
 - **`live-sports-scores` (`v1.13.0`):**
